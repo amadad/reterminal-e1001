@@ -2,6 +2,15 @@
 
 Newest first. Keep entries short, dated, and evidence-oriented.
 
+## 2026-12-03 — E2E hardening, adaptive sleep, live wall dashboard, and Madad MCP loop
+
+- **Observed gaps:** firmware refreshed the full ePaper screen whenever *any* hidden slot updated; fixed 30-minute polling woke the panel all night; `source_status()` swallowed invalid non-grade JSON errors so `doctor` could exit 0 on corrupt calendar exports; startup render errors could crash-loop `launchd` before `/health` started; `/snapshot` and `/imageraw` coerced non-numeric `?page=` args to `0` and ignored oversized upload bytes; and Clubhouse likes/hides never reached the kitchen `At home` card.
+- **Changes:**
+  - **Firmware (`firmware/src/main.cpp`):** refresh on wake only when `rtcDisplayedHash` differs from `storedHashes[currentPage]` (or fault badge transitions); support host-advised `next_poll_s` (clamped `60..36000s`); single 5-minute retry on first transient Wi-Fi failure; minimal corner fault pill (`LOW BATTERY` / `OFFLINE`) rendered only on fault; atomic `.tmp` + `rename` writes for `/state.json` and `/eventlog.bin`; strict `parseSlotArg()` and `uploadOverflow` rejection on diagnostic endpoints.
+  - **Host (`python/reterminal/`):** `compute_next_poll_s()` adaptive overnight/peak schedule in `GET /content-hash` and `/health` (with `DeliveryState.health()` respecting `next_poll_in_s`); zero-dependency live wall dashboard at `GET /` and `GET /preview/slot-N.png`; 4-dot slot indicator (`stamp_slot_indicator`) and `CardBuilder` in `render/kitchen.py`; strict JSON source error reporting and resilient startup in `live.py`; `SchoolworkProvider` error fallback; pruned dead helpers in `features.py`; sanitized default gws config path in `scripts/reterminal-calendar-export.sh`.
+  - **Madad MCP (`madad-mcp/`):** added read-only `get_display_status` tool, `madad://display/health` resource, and `display.health_changed` event; closed Clubhouse `clubhouse-picks.sqlite3` likes/hides into `at-home.json` (with instant sync on `POST /api/picks` and `CLUBHOUSE PICK` kicker on the ePaper card); added socket timeouts and live player reload to `clubhouse_server.py`.
+- **Verification:** Ruff clean, Python pytest suite passing, `madad-mcp` unittest suite passing, `pip-audit` clean, and PlatformIO firmware build verified.
+
 ## 2026-09-08 — Delivery receipts and complete-day calendar acquisition prepared
 
 - **Observed gaps:** a healthy publisher did not prove device delivery; the external agenda helper exported only events remaining after the current time; expired seasonal cards owned slots indefinitely; navigation restarted the device's polling interval. Source inspection also found partial downloads could overwrite an in-memory last-good bitmap.

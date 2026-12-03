@@ -5,8 +5,8 @@
 
   Install:
     1. Copy this file to ~/Library/LaunchAgents/sh.reterminal.publish.plist
-    2. Replace /path/to/reterminal-e1001 with your local checkout path.
-    3. Optionally set RETERMINAL_HOST or RETERMINAL_DISCOVERY_SUBNET.
+    2. Replace /path/to/reterminal-e1001 and YOUR_USERNAME with your local values.
+    3. Optionally set RETERMINAL_FEED to a local provider manifest.
     4. launchctl load ~/Library/LaunchAgents/sh.reterminal.publish.plist
 
   Tail logs:
@@ -15,8 +15,8 @@
   Notes:
     - KeepAlive=true restarts the publisher if it crashes.
     - RunAtLoad=true starts it immediately on load and on user login.
-    - The watch loop blocks on FSEvents; no --interval needed.
-    - The wrapper discovers the DHCP-assigned device unless RETERMINAL_HOST is set.
+    - The watch loop blocks on FSEvents and serves /content-hash + /content/slot-N
+      on port 8765 for the deep-sleeping pull firmware; no --interval or --host needed.
     - Keep your installed plist local; do not commit machine-specific paths or IPs.
 -->
 <plist version="1.0">
@@ -36,11 +36,7 @@
     <dict>
         <key>PATH</key>
         <string>/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin</string>
-        <!-- Optional examples:
-        <key>RETERMINAL_HOST</key>
-        <string>192.168.1.50</string>
-        <key>RETERMINAL_DISCOVERY_SUBNET</key>
-        <string>192.168.1</string>
+        <!-- Optional example:
         <key>RETERMINAL_FEED</key>
         <string>/path/to/reterminal-e1001/python/examples/kitchen-display.local.json</string>
         -->
@@ -56,9 +52,9 @@
     <integer>10</integer>
 
     <key>StandardOutPath</key>
-    <string>/tmp/reterminal-publish.log</string>
+    <string>/Users/YOUR_USERNAME/Library/Logs/reterminal/publish.log</string>
 
     <key>StandardErrorPath</key>
-    <string>/tmp/reterminal-publish.log</string>
+    <string>/Users/YOUR_USERNAME/Library/Logs/reterminal/publish.log</string>
 </dict>
 </plist>

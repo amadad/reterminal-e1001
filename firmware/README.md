@@ -154,6 +154,9 @@ configured RTC-backed `gettimeofday()` clock, which persists through deep sleep
 it does not require network time. A due pull wakes one second after the button
 interaction. `next_poll_in_s` in status and receipts reports the remaining delay.
 A long right-button hold pulls fresh content once before opening diagnostics.
+During the ten-minute window, the left and middle buttons navigate and a new
+right-button press redraws the current page. Release the button used to enter
+diagnostics before pressing again.
 Normal operation retains the 30-minute sleep interval; no always-on server or
 additional dependency is required.
 

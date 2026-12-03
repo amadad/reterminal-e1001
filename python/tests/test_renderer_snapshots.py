@@ -394,3 +394,60 @@ def test_stamp_omitted_when_no_threshold_set(tmp_path: Path):
     ink = _stamp_ink_count(img, *region)
     # Just glyphs, never a filled pill — ink is bounded.
     assert 0 < ink < 250
+
+
+def test_grades_render_snapshot():
+    from reterminal.family.grades import CourseMark, GradeReport
+    from reterminal.render.grades import render_grades
+
+    report = GradeReport(FROZEN_TODAY, "Q3", date(2026, 6, 5),
+                         (CourseMark("Studio art", "A"), CourseMark("Science", "88%"), CourseMark("Music", None)))
+    _check_or_update("grades", render_grades(report, "Student", today=FROZEN_TODAY))
+
+
+def test_grades_comparison_render_snapshot():
+    from reterminal.family.grades import CourseMark, GradeReport
+    from reterminal.render.grades import render_grades
+
+    courses = tuple(
+        CourseMark(name, mark, "B+")
+        for name, mark in [
+            ("Algebra", "A"), ("Biology", "B+"), ("English", None), ("French", "90%"),
+            ("Geography", "B"), ("Health", None), ("Music", "A+"), ("Physics", "B"),
+            ("Robotics", None), ("Studio art", "A"),
+        ]
+    )
+    report = GradeReport(FROZEN_TODAY, "Q3", date(2026, 6, 5), courses, previous_term="Q2")
+    _check_or_update("grades-comparison", render_grades(report, "Student", today=FROZEN_TODAY))
+
+
+def test_wiki_render_snapshot():
+    from reterminal.providers.features import WikiCard, render_wiki
+
+    _check_or_update("wiki", render_wiki(WikiCard("Garden", "Water the seedlings.", date(2026, 6, 5))))
+
+
+def test_at_home_snapshot_rotates_both_choices_and_expires_plex():
+    from datetime import timedelta
+    from reterminal.providers.at_home import render_at_home
+
+    data = {"activities": [
+        {"kind":"activity","title":"Build a bridge","instruction":"Use blocks to span a gap.","help":"independent","minutes":10},
+        {"kind":"activity","title":"Read a chapter","instruction":"Choose a book.","help":"independent","minutes":15},
+        {"kind":"chore","title":"Set the table","instruction":"Count one plate for each person.","help":"together","minutes":5}],
+        "recent_plex":{"title":"A family film", "viewed_on":str(FROZEN_TODAY)}}
+    current = render_at_home(data,FROZEN_TODAY)
+    _check_or_update("at-home", current)
+    stale_day = FROZEN_TODAY + timedelta(days=8)
+    assert render_at_home(data, stale_day).tobytes() == render_at_home({"activities":data["activities"]},stale_day).tobytes()
+
+
+def test_outing_snapshot():
+    from reterminal.providers.family_plan import render_plan
+
+    _check_or_update("family-outing", render_plan({
+        "day":str(FROZEN_TODAY), "calendar":{"notes":[]},
+        "options":[{"plan_start":"2026-05-05T11:00:00-04:00", "venue":"Town library",
+                    "title":"Family story hour","venue_notes":["Registration required"],"schedule":"11 am",
+                    "meal_options":[{"name":"Cafe", "city":"Town","drive_minutes":5}]}]
+    }, FROZEN_TODAY))

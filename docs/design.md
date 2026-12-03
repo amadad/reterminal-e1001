@@ -26,11 +26,12 @@ data-encoding vocabulary it draws on.
 ## Principles
 
 1. **Glance, not read.** A slot answers one question from across the kitchen.
-   Fewer items, larger type, more whitespace. Now shows at most three items per
-   day as space permits; Week shows the first event on up to four scheduled days
-   within the next week, with explicit extra counts; the optional family quest shows one current idea, falling back to tomorrow’s
-   first event and its source-provided location; Weekend groups plans into two day
-   columns. When in doubt, cut a row and disclose the remaining count.
+   Calendar pages list events as rows with the start time in a left gutter,
+   with overflow counted in each column. The optional Week view lists upcoming one-off events and
+   collapses same-time entries repeating on three or more days into one
+   `EVERY` line. Grades align the prior quarter’s posted marks with current marks
+   across the same course row. When rows run out, disclose the
+   remaining count instead of shrinking type.
 2. **One frame, many bodies.** Every slot opens with the same chrome (kicker →
    optional rule → body → authoritative metadata when available). The body
    differs by content; the frame never does. That sameness-of-frame is what
@@ -54,7 +55,7 @@ This shared rhythm is most of what the eye reads as "consistent."
 
 A finite, named set of roles. Renderers reference the **role**, never a raw
 size. Regular and bold font files are bundled under `reterminal/assets/fonts/`
-so rendering is identical on macOS and Linux.
+and use Pillow’s BASIC text layout so installing optional system shaping libraries cannot change the kitchen bitmaps.
 
 | Token | Size / weight | Role |
 |-------|---------------|------|
@@ -68,17 +69,29 @@ so rendering is identical on macOS and Linux.
 | `AGENDA_LABEL` | 18 bold | everyday page labels, dates and event times |
 | `AGENDA_BODY` | 28 regular | everyday calendar event text |
 | `AGENDA_TITLE` | 34 bold | everyday day headings and next-event title |
+| `AGENDA_BODY_BOLD` | 28 bold | Tomorrow start times |
+| `AGENDA_ROW` | 24 regular | optional compact Weekend event rows (`AGENDA_ROW_LEADING = 28`) |
 
 The everyday calendar edition uses `AGENDA_LEADING = 36` pixels for body
-lines. Now and Weekend use equal-width columns with black text on white;
-times sit above event titles rather than squeezing their reading measure.
-Week uses full-width rows. Overflow is disclosed as a count, not hidden by
-shrinking letters. Other provider layouts retain the original type ladder.
+lines. Every calendar page puts the start time (compact: `3pm`, `7:50am`) in
+an 84px left gutter and the title beside it. The four core pages use the School scale of 28px body, 34px titles and 18px bold labels. Now enlarges the first timed entry on a quiet day. Weekend gives the populated
+day a wider column when the other day is empty. Week flows down two columns
+and spends spare lines wrapping titles while preserving the visible event count.
+Tomorrow uses `AGENDA_BODY` rows with the venue name beneath. Overflow is
+disclosed as a count, not hidden by shrinking letters. Other provider layouts
+retain the original type ladder.
+
+The quarter comparison uses 28px course names and marks, with 22px bold column
+headings. A shared baseline aligns each course with its grades and centers a
+missing-mark dash vertically alongside the letters.
 
 **Legibility floor:** body text is never below 22px; labels are bold. Thin
 weights and sub-20px body copy turn to mush on the panel. Primary content wraps
 within a deliberate measure instead of shrinking or ending in an ellipsis;
 content limits create the space required for complete words and balanced lines.
+Dense calendar rows are the documented exception: Now/Weekend rows cap at two
+lines and Week overview rows use one or two, ending in an ellipsis when necessary; the full title
+appears on Tomorrow and Now as the day approaches.
 
 **The one exception:** a genuinely dense composition (the missions 4-up grid,
 four cards in one slot) may step a role down one rung *inside a cell*. Dense
@@ -92,10 +105,10 @@ exceptions are noted in code with a comment; do not let them spread.
 │ ─────────────────────────────────────────────────────  │  ← draw_rule() (optional)
 │                                                         │
 │   body — composed per slot:                             │
-│     now      : equal Today and Tomorrow columns         │
-│     week     : up to four full-width dated rows         │
-│     quest    : one current idea; Tomorrow fallback      │
-│     weekend  : Saturday and Sunday columns             │
+│     now      : Today and Tomorrow columns of timed rows │
+│     outings  : one fitting activity and optional meal   │
+│     grades   : posted and current marks by course      │
+│     at home  : one playbook idea and one small chore   │
 │                                                         │
 │     Source checked / Source updated + timestamp          │
 └─────────────────────────────────────────────────────────┘
@@ -160,10 +173,8 @@ A quest’s `Valid until` date is inclusive. Trips must declare `Valid until`
 (or `Ends`) explicitly; undated and expired trips cannot keep claiming `ON TRIP`.
 A manifest quest/trip entry may declare a nested `fallback` provider. Missing,
 invalid, or expired cards then yield to that provider in the same physical slot.
-Both source paths are watched. The everyday example uses a family quest in
-slot 2, falling back to calendar `view: prepare`: tomorrow’s first event,
-its recorded location when it fits, and the count of additional events. It
-does not infer errands or commitments.
+Both source paths are watched. The everyday example uses grades in slot 2.
+The optional wiki card shows an approved title and body through its inclusive end date.
 
 Family quest displays the source title, deck, and first Spark idea at the
 everyday 28/34px scale, with an explicit note that more ideas remain in the

@@ -22,7 +22,7 @@ outside the provider so source adapters do not need physical-slot knowledge.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -64,22 +64,24 @@ class ProviderEntry:
     # Config keys that name a markdown source file. Multi-source providers
     # (e.g. `comingup` reads `events` + `queue`) list each file here so the
     # FSEvents watch loop watches all of them, not just `path`.
-    _SOURCE_KEYS = ("path", "events", "queue", "activities")
+    _SOURCE_KEYS = ("path", "events", "queue", "activities", "schoolwork")
+
+    def with_fallbacks(self) -> Iterator[ProviderEntry]:
+        yield self
+        fallback = self.config.get("fallback")
+        if isinstance(fallback, Mapping):
+            yield from ProviderEntry.from_dict(fallback).with_fallbacks()
 
     def source_paths(self) -> list[Path]:
         """Every source file this entry reads, expanded — for the watch loop."""
         seen: list[Path] = []
-        for key in self._SOURCE_KEYS:
-            raw = self.config.get(key)
-            if isinstance(raw, str) and raw:
-                p = Path(raw).expanduser()
-                if p not in seen:
-                    seen.append(p)
-        fallback = self.config.get("fallback")
-        if isinstance(fallback, Mapping):
-            for path in ProviderEntry.from_dict(fallback).source_paths():
-                if path not in seen:
-                    seen.append(path)
+        for entry in self.with_fallbacks():
+            for key in self._SOURCE_KEYS:
+                raw = entry.config.get(key)
+                if isinstance(raw, str) and raw:
+                    path = Path(raw).expanduser()
+                    if path not in seen:
+                        seen.append(path)
         return seen
 
     @classmethod
@@ -183,8 +185,8 @@ def build_providers(manifest: FeedManifest) -> list[SceneProvider]:
         if fallback is not None:
             if not isinstance(fallback, Mapping):
                 raise ValueError("provider fallback must be a provider object")
-            if entry.type not in {"quest", "trip"}:
-                raise ValueError("fallback is supported for quest and trip providers")
+            if entry.type not in {"quest", "trip", "wiki"}:
+                raise ValueError("fallback is supported for quest, trip and wiki providers")
             config["omit_unavailable"] = True
         provider = factory(config)
         if fallback is not None:

@@ -19,8 +19,8 @@ diagnostic mode for live status and firmware checks.
 explicit calendar `checked_at`, last successful render, persistent configuration
 errors, latest poll/download requests, desired hashes, and device receipts.
 The source check timestamp determines calendar staleness; copying or rendering
-an old export does not renew it. Doctor exits nonzero for source checks older
-than two hours, failed/stale delivery, publisher errors, or unreachable health.
+an old export does not renew it. Doctor exits nonzero for calendar checks older than two hours, expired grade checks, failed/stale delivery, publisher errors, or unreachable health.
+Grade sources report their check date and the last day the school data is fresh.
 An optional expired quest can be absent while its calendar fallback is healthy.
 
 Delivery statuses:
@@ -82,10 +82,12 @@ bitmap.
 6. Verify publisher restart preserves receipts and upstream failure retains the
    last successful calendar export and its old timestamp.
 
-The configured cadence remains a 20-minute source export, immediate watched
-rendering with a five-minute sanity tick, and a 30-minute device poll. Allow up
-to roughly 55 minutes from a calendar edit under healthy service/network conditions;
-this is a configured budget, not a measured guarantee. Button navigation preserves
-the next poll deadline in the new firmware. A long right-button hold requests a
-fresh pull before opening diagnostics. No new scheduler or always-on device
-server is introduced.
+The configured cadence uses a 20-minute source export, immediate watched
+rendering with a five-minute sanity tick, and adaptive device polling via
+`next_poll_s` in `GET /content-hash` (15 minutes during active morning/afternoon
+hours, 30 minutes midday, and sleeping through overnight quiet hours by default;
+set `RETERMINAL_ADAPTIVE_POLL=0` to use a fixed interval). Button navigation
+preserves the next poll deadline in the firmware. A long right-button hold
+requests a fresh pull before opening diagnostics. On the host, `GET /` on port
+8765 serves a zero-dependency live wall preview alongside `/health` and
+`/preview/slot-N.png`. No new scheduler or always-on device server is introduced.

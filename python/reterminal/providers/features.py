@@ -7,7 +7,6 @@ the scene model.
 
 from __future__ import annotations
 
-import hashlib
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -28,12 +27,12 @@ from reterminal.render.kitchen import (
     HEADLINE,
     KICKER,
     MARGIN,
-    META,
     WIDTH,
     draw_kicker,
     new_canvas,
     render_notice,
     to_1bit,
+    truncate_text,
 )
 from reterminal.render.layout import clamp_lines, wrap_text
 from reterminal.scenes import SceneSpec
@@ -67,8 +66,20 @@ class TripCard:
 def _display_fields(path: Path) -> dict[str, str]:
     fields: dict[str, str] = {}
     in_display = False
+    fence = ""
     for raw in path.read_text().splitlines():
+        if raw.startswith(("    ", "\t")):
+            continue
         line = raw.strip()
+        if fence:
+            if line.startswith(fence) and not line.strip(fence[0]):
+                fence = ""
+            continue
+        if marker := re.match(r"^(`{3,}|~{3,})", line):
+            fence = marker[1]
+            continue
+        if in_display and line.startswith("# "):
+            break
         if line.startswith("## "):
             if in_display:
                 break
@@ -162,42 +173,6 @@ def _draw_lines(
     return y
 
 
-def _draw_quest_mark(draw: ImageDraw.ImageDraw, title: str) -> None:
-    x0, y0, x1, y1 = MARGIN, 64, 244, 446
-    draw.rectangle([x0, y0, x1, y1], fill=0)
-
-    digest = hashlib.sha256(title.encode()).digest()
-    cell = 30
-    grid_w = cell * 5
-    gx = x0 + (x1 - x0 - grid_w) // 2
-    gy = 112
-    bit = 0
-    for row in range(5):
-        row_values: list[bool] = []
-        for _ in range(3):
-            byte = digest[bit // 8]
-            row_values.append(bool(byte & (1 << (bit % 8))))
-            bit += 1
-        values = row_values + row_values[-2::-1]
-        for col, enabled in enumerate(values):
-            if enabled:
-                inset = 2
-                draw.rectangle(
-                    [
-                        gx + col * cell + inset,
-                        gy + row * cell + inset,
-                        gx + (col + 1) * cell - inset,
-                        gy + (row + 1) * cell - inset,
-                    ],
-                    fill=255,
-                )
-
-    draw.text((x0 + 24, 304), "PICK YOUR", font=KICKER, fill=255)
-    draw.text((x0 + 24, 334), "LEVEL", font=HEADLINE, fill=255)
-    draw.line([(x0 + 24, 378), (x1 - 24, 378)], fill=255, width=2)
-    draw.text((x0 + 24, 394), "MAKE · TEST · SHARE", font=KICKER, fill=255)
-
-
 def render_quest(card: QuestCard) -> Image.Image:
     """One current household idea, large enough for a kitchen glance."""
     img, draw = new_canvas()
@@ -220,39 +195,6 @@ def render_quest(card: QuestCard) -> Image.Image:
     _draw_lines(draw, lines, x=MARGIN, y=cursor + 30, f=AGENDA_BODY, line_height=AGENDA_LEADING)
     draw.text((MARGIN, 442), "More ideas and a dinner question in the family quest", font=AGENDA_LABEL, fill=0)
     return to_1bit(img)
-
-
-def _draw_mountain_panel(draw: ImageDraw.ImageDraw, title: str) -> None:
-    x0, y0, x1, y1 = MARGIN, 64, 310, 310
-    draw.rectangle([x0, y0, x1, y1], fill=0)
-    digest = hashlib.sha256(title.encode()).digest()
-
-    points: list[tuple[int, int]] = [(x0 + 18, y1 - 42)]
-    x = x0 + 18
-    for index in range(5):
-        x += 45 + digest[index] % 10
-        peak_y = y0 + 58 + digest[index + 5] % 76
-        points.extend([(x - 24, y1 - 42), (x, peak_y), (x + 28, y1 - 42)])
-    points.append((x1 - 18, y1 - 42))
-    draw.line(points, fill=255, width=3, joint="curve")
-    draw.line([(px, min(y1 - 28, py + 32)) for px, py in points], fill=255, width=1)
-    draw.ellipse([x1 - 78, y0 + 26, x1 - 36, y0 + 68], outline=255, width=3)
-    draw.text((x0 + 20, y1 - 27), "FAMILY EXPEDITION", font=KICKER, fill=255)
-
-
-def _draw_route(draw: ImageDraw.ImageDraw, route: tuple[str, ...]) -> None:
-    y = 350
-    x0 = MARGIN + 6
-    x1 = WIDTH - MARGIN - 6
-    draw.text((MARGIN, 320), "ROUTE", font=KICKER, fill=0)
-    draw.line([(x0, y), (x1, y)], fill=0, width=2)
-    count = len(route)
-    for index, stop in enumerate(route):
-        x = x0 if count == 1 else x0 + index * (x1 - x0) // (count - 1)
-        draw.ellipse([x - 7, y - 7, x + 7, y + 7], fill=0)
-        label_w = draw.textlength(stop.upper(), font=META)
-        label_x = max(MARGIN, min(WIDTH - MARGIN - label_w, x - label_w / 2))
-        draw.text((label_x, y + 14), stop.upper(), font=META, fill=0)
 
 
 def render_trip(card: TripCard, *, today: date | None = None) -> Image.Image:
@@ -375,3 +317,59 @@ def _trip_factory(config: Mapping[str, JSONValue]) -> TripProvider:
 
 register_provider("quest", _quest_factory)
 register_provider("trip", _trip_factory)
+
+
+@dataclass(frozen=True)
+class WikiCard:
+    title: str
+    body: str
+    valid_until: date
+
+
+def parse_wiki(path: Path) -> WikiCard:
+    fields = _display_fields(path)
+    _required(fields, ("title", "body", "valid until"))
+    return WikiCard(fields["title"], fields["body"], _iso_date(fields["valid until"], "valid until"))
+
+
+def render_wiki(card: WikiCard) -> Image.Image:
+    img, draw = new_canvas()
+    width = WIDTH - 2 * MARGIN
+    draw_kicker(draw, "Family wiki", right=f"THRU {card.valid_until:%b %-d}".upper(), label_font=AGENDA_LABEL)
+    y = 80
+    for text, font, limit, leading in ((card.title, AGENDA_TITLE, 2, 42), (card.body, AGENDA_BODY, 6, 38)):
+        lines = wrap_text(draw, text, font, width)
+        if len(lines) > limit:
+            lines = lines[:limit - 1] + [" ".join(lines[limit - 1:])]
+        for line in lines:
+            draw.text((MARGIN, y), truncate_text(draw, line, font, width), font=font, fill=0)
+            y += leading
+        y += 24
+    return to_1bit(img)
+
+
+class WikiProvider:
+    name = "wiki"
+
+    def __init__(self, config: Mapping[str, JSONValue]):
+        path = config.get("path")
+        if not isinstance(path, str) or not path.strip():
+            raise ValueError("wiki requires an explicit page path")
+        self.path = Path(path).expanduser()
+        self.omit_unavailable = config.get("omit_unavailable", False)
+
+    def fetch(self) -> list[SceneSpec]:
+        try:
+            card = parse_wiki(self.path)
+            if date.today() > card.valid_until:
+                raise ValueError("Expired wiki card")
+            image = render_wiki(card)
+        except (ValueError, OSError):
+            if self.omit_unavailable:
+                return []
+            image = render_notice("Family wiki", "No current wiki card")
+        return [SceneSpec(id="family-wiki", kind="prerendered", title="Family wiki",
+                          priority=80, prerendered=image)]
+
+
+register_provider("wiki", WikiProvider)

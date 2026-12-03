@@ -18,6 +18,7 @@ dist/
 build/
 *.egg
 .venv/
+python/.venv-publisher
 venv/
 
 # Local agent wiring

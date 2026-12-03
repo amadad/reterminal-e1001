@@ -28,6 +28,8 @@ from reterminal.family.activities import ISO_DATE as ACTIVITY_ISO_DATE
 from reterminal.family.activities import TAG_RE as ACTIVITY_TAG_RE
 from reterminal.family.calendar import DATE_HEADER_RE, LEGACY_HEADER_RE
 from reterminal.family.camps import parse_camps
+from reterminal.family.grades import read_grades
+from reterminal.providers.features import parse_wiki
 from reterminal.family.events import ISO_DATE as EVENT_ISO_DATE
 from reterminal.family.events import TAG_RE as EVENT_TAG_RE
 from reterminal.family.missions import _KEYVAL
@@ -156,7 +158,7 @@ def lint_camps(path: Path) -> list[LintIssue]:
     issues: list[LintIssue] = []
     for camp in camps:
         try:
-            datetime.strptime(camp.week, "%b %d")
+            datetime.strptime(f"{camp.week} 2000", "%b %d %Y")
         except ValueError:
             issues.append(
                 LintIssue(str(path), 0, camp.week, "invalid camp week; expected `Mon DD`")
@@ -167,7 +169,7 @@ def lint_camps(path: Path) -> list[LintIssue]:
 def _lint_feature(path: Path, parser: Callable[[Path], object]) -> list[LintIssue]:
     try:
         parser(path)
-    except ValueError as exc:
+    except (ValueError, OSError) as exc:
         reason = str(exc)
         if "date" in reason:
             reason += "; expected ISO date YYYY-MM-DD"
@@ -266,15 +268,18 @@ LINTERS: dict[str, Callable[[Path], list[LintIssue]]] = {
     "camps": lint_camps,
     "events": lint_events,
     "missions": lint_missions,
+    "grades": lambda path: _lint_feature(path, read_grades),
     "quest": lint_quest,
     "trip": lint_trip,
+    "wiki": lambda path: _lint_feature(path, parse_wiki),
 }
 
 
 def manifest_lint_specs(manifest: FeedManifest) -> list[tuple[str, Path]]:
     """Return only source files that have a truthful linter."""
     specs: list[tuple[str, Path]] = []
-    for entry in manifest.providers:
+    entries = (entry for root in manifest.providers for entry in root.with_fallbacks())
+    for entry in entries:
         if entry.type == "comingup":
             for key, source_type in (("events", "events"), ("queue", "activities")):
                 raw = entry.config.get(key)
@@ -284,7 +289,7 @@ def manifest_lint_specs(manifest: FeedManifest) -> list[tuple[str, Path]]:
         path = entry.path()
         if path is not None and entry.type in LINTERS:
             specs.append((entry.type, path))
-    return specs
+    return list(dict.fromkeys(specs))
 
 
 def lint_manifest_files(provider_specs: list[tuple[str, Path]]) -> list[LintIssue]:

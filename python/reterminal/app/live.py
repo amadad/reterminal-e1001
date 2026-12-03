@@ -18,15 +18,20 @@ HTTP client now, this module is the HTTP server.
 from __future__ import annotations
 
 import hashlib
+import html
+import io
 import json
+import os
 import socket
 import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime, time as dt_time, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
+from zoneinfo import ZoneInfo
 
 from loguru import logger
 from watchdog.events import FileSystemEvent, FileSystemEventHandler
@@ -35,16 +40,151 @@ from watchdog.observers import Observer
 from reterminal.app.publisher import DisplayPublisher
 from reterminal.app.delivery import DeliveryState, utc_now
 from reterminal.config import SLOT_COUNT
-from reterminal.encoding import pil_to_raw
-from reterminal.providers import build_providers, load_manifest
+from reterminal.encoding import pil_to_raw, raw_to_pil
+from reterminal.family.grades import read_grades
+from reterminal.providers import build_providers
 from reterminal.providers.manifest import FeedManifest
 from reterminal.render import MonoRenderer
+from reterminal.render.kitchen import stamp_slot_indicator
 from reterminal.scheduler import PriorityScheduler
 
 
 SANITY_TICK_SECONDS = 300
 CONTENT_SERVER_PORT = 8765
 CONTENT_SERVER_REQUEST_TIMEOUT = 5.0
+MIN_POLL_INTERVAL_S = 60
+MAX_POLL_INTERVAL_S = 36000
+
+
+def _parse_hhmm(value: str, fallback: dt_time) -> dt_time:
+    try:
+        hour_s, minute_s = value.strip().split(":", 1)
+        return dt_time(int(hour_s), int(minute_s))
+    except (ValueError, AttributeError):
+        return fallback
+
+
+def compute_next_poll_s(
+    now: datetime | None = None,
+    *,
+    tz_name: str | None = None,
+    active_s: int | None = None,
+    default_s: int | None = None,
+    quiet_start: str | None = None,
+    quiet_end: str | None = None,
+) -> int:
+    """Compute the adaptive deep-sleep interval (seconds) for the next device wake.
+
+    Sleeps straight through overnight quiet hours to save battery and polls more
+    frequently during peak morning/after-school kitchen windows.
+    """
+    default_interval = int(default_s if default_s is not None else os.environ.get("RETERMINAL_DEFAULT_POLL_S", "1800"))
+    if os.environ.get("RETERMINAL_ADAPTIVE_POLL", "1").strip().lower() in {"0", "false", "no", "off"}:
+        return max(MIN_POLL_INTERVAL_S, min(MAX_POLL_INTERVAL_S, default_interval))
+
+    active_interval = int(active_s if active_s is not None else os.environ.get("RETERMINAL_ACTIVE_POLL_S", "900"))
+    zone = ZoneInfo(tz_name or os.environ.get("RETERMINAL_POLL_TZ", "America/New_York"))
+    local_now = now.astimezone(zone) if now is not None else datetime.now(zone)
+    q_start = _parse_hhmm(quiet_start or os.environ.get("RETERMINAL_QUIET_START", "22:00"), dt_time(22, 0))
+    q_end = _parse_hhmm(quiet_end or os.environ.get("RETERMINAL_QUIET_END", "06:30"), dt_time(6, 30))
+
+    t = local_now.time()
+    in_quiet = (t >= q_start or t < q_end) if q_start > q_end else (q_start <= t < q_end)
+    if in_quiet:
+        wake_date = local_now.date() + timedelta(days=1) if t >= q_end else local_now.date()
+        wake_dt = datetime.combine(wake_date, q_end, tzinfo=zone)
+        seconds = int((wake_dt - local_now).total_seconds())
+        return max(MIN_POLL_INTERVAL_S, min(MAX_POLL_INTERVAL_S, seconds))
+
+    if (dt_time(6, 30) <= t < dt_time(9, 30)) or (dt_time(15, 0) <= t < dt_time(19, 30)):
+        return max(MIN_POLL_INTERVAL_S, min(MAX_POLL_INTERVAL_S, active_interval))
+    return max(MIN_POLL_INTERVAL_S, min(MAX_POLL_INTERVAL_S, default_interval))
+
+
+def _render_dashboard_html(health: dict[str, object]) -> bytes:
+    """Zero-dependency live wall preview + delivery dashboard served at GET /."""
+    status = str(health.get("delivery_status") or "unknown")
+    receipt = health.get("last_receipt") if isinstance(health.get("last_receipt"), dict) else {}
+    active_page = receipt.get("current_page")
+    battery = receipt.get("battery_mv")
+    rssi = receipt.get("rssi")
+    age = health.get("receipt_age_s")
+    age_label = f"{int(age // 60)}m {int(age % 60)}s ago" if isinstance(age, (int, float)) else "no receipt yet"
+    next_poll = health.get("next_poll_s")
+    desired = health.get("desired_hashes") if isinstance(health.get("desired_hashes"), dict) else {}
+
+    cards_html = []
+    for slot in range(SLOT_COUNT):
+        digest = desired.get(f"slot-{slot}")
+        is_active = active_page == slot
+        badge = " · ON WALL" if is_active else ""
+        cls = "card active" if is_active else "card"
+        if digest:
+            img = f'<img src="/preview/slot-{slot}.png?h={html.escape(str(digest)[:12])}" alt="Slot {slot}">'
+        else:
+            img = '<div class="empty">Unassigned slot</div>'
+        cards_html.append(
+            f'<div class="{cls}"><div class="label">Slot {slot}{badge}</div>{img}</div>'
+        )
+
+    errors = [
+        str(health[k]) for k in ("render_error", "config_error", "state_error") if health.get(k)
+    ]
+    sources_rows = []
+    for src in health.get("sources") or []:
+        if not isinstance(src, dict):
+            continue
+        p = html.escape(Path(str(src.get("path", ""))).name or str(src.get("path", "")))
+        detail = src.get("error") or src.get("checked_at") or src.get("fresh_through") or ("ok" if src.get("exists") else "missing")
+        row_cls = "err" if src.get("error") or not src.get("exists") else ""
+        sources_rows.append(f'<li class="{row_cls}"><strong>{p}</strong>: {html.escape(str(detail))}</li>')
+
+    err_banner = (
+        f'<div class="banner">{" | ".join(html.escape(e) for e in errors)}</div>'
+        if errors
+        else ""
+    )
+    meta_parts = [
+        f"Status: <strong>{html.escape(status)}</strong>",
+        f"Last receipt: {html.escape(age_label)}",
+        f"Battery: {battery} mV" if battery is not None else "Battery: —",
+        f"RSSI: {rssi} dBm" if rssi is not None else "RSSI: —",
+        f"Next wake budget: {int(next_poll) // 60}m" if isinstance(next_poll, int) else "",
+    ]
+    meta_html = " &middot; ".join(part for part in meta_parts if part)
+    page = f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="refresh" content="60">
+<title>reTerminal Kitchen Display</title>
+<style>
+  body{{font:15px/1.45 -apple-system,BlinkMacSystemFont,sans-serif;background:#f4f4f1;color:#181818;margin:0;padding:20px}}
+  h1{{font-size:20px;margin:0 0 6px}}
+  .meta{{color:#555;margin-bottom:16px;font-size:13px}}
+  .banner{{background:#111;color:#fff;padding:10px 14px;border-radius:6px;margin-bottom:16px;font-weight:600}}
+  .grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:16px}}
+  .card{{background:#fff;border:2px solid #d8d8d4;border-radius:8px;padding:10px}}
+  .card.active{{border-color:#111;box-shadow:0 2px 10px rgba(0,0,0,.08)}}
+  .label{{font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;margin-bottom:8px}}
+  .card img{{width:100%;height:auto;display:block;border:1px solid #e5e5e0;image-rendering:pixelated}}
+  .empty{{padding:60px 0;text-align:center;color:#888;border:1px dashed #ccc}}
+  ul{{padding-left:18px;font-size:13px;color:#444}}
+  li.err{{color:#b00020;font-weight:600}}
+  a{{color:#111}}
+</style>
+</head>
+<body>
+  <h1>reTerminal Kitchen Display</h1>
+  <div class="meta">{meta_html} &middot; <a href="/health">/health</a></div>
+  {err_banner}
+  <div class="grid">{"".join(cards_html)}</div>
+  <h3>Sources</h3>
+  <ul>{"".join(sources_rows) or "<li>No sources configured</li>"}</ul>
+</body>
+</html>"""
+    return page.encode("utf-8")
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,16 +270,47 @@ def _make_content_handler(cache: _BitmapCache, delivery: DeliveryState | None = 
             self.wfile.write(payload)
             self.close_connection = True
 
+        def _send_bytes(self, code: int, payload: bytes, content_type: str) -> None:
+            self.send_response(code)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(payload)
+            self.close_connection = True
+
         def do_GET(self) -> None:  # noqa: N802
             url = urlsplit(self.path)
+            if url.path == "/":
+                health = delivery.health(cache.hashes())
+                health["sources"] = sources() if sources else []
+                health["next_poll_s"] = compute_next_poll_s()
+                self._send_bytes(200, _render_dashboard_html(health), "text/html; charset=utf-8")
+                return
             if url.path == "/health":
                 health = delivery.health(cache.hashes())
                 health["sources"] = sources() if sources else []
+                health["next_poll_s"] = compute_next_poll_s()
                 self._send_json(200, health)
                 return
             if url.path == "/content-hash":
                 delivery.request("poll", self.client_address[0])
-                self._send_json(200, {"hashes": cache.hashes()})
+                self._send_json(200, {"hashes": cache.hashes(), "next_poll_s": compute_next_poll_s()})
+                return
+            if url.path.startswith("/preview/slot-") and url.path.endswith(".png"):
+                try:
+                    slot = int(url.path[len("/preview/slot-"):-len(".png")])
+                except ValueError:
+                    self._send_json(400, {"error": "bad slot"})
+                    return
+                entry = cache.entry(slot)
+                if entry is None:
+                    self._send_json(404, {"error": "no bitmap", "slot": slot})
+                    return
+                buf = io.BytesIO()
+                raw_to_pil(entry.raw).save(buf, format="PNG")
+                self._send_bytes(200, buf.getvalue(), "image/png")
                 return
             if url.path.startswith("/content/slot-"):
                 try:
@@ -265,6 +436,8 @@ class _PathHandler(FileSystemEventHandler):
         self._trigger = trigger
 
     def on_any_event(self, event: FileSystemEvent) -> None:
+        if event.event_type not in {"created", "modified", "moved", "deleted", "closed"}:
+            return
         for candidate in (getattr(event, "src_path", None), getattr(event, "dest_path", None)):
             if candidate and self._matches(candidate):
                 self._trigger.fire()
@@ -285,34 +458,44 @@ class _LiveRuntime:
         self.delivery = delivery
         self.content_watched: set[str] = set()
         self.content_paths: list[Path] = []
-        manifest = load_manifest(manifest_path)
+        self.manifest_bytes = manifest_path.read_bytes()
+        manifest = FeedManifest.from_dict(json.loads(self.manifest_bytes))
         self.publisher = _build_publisher(manifest)
         self._set_watched(manifest)
 
     def _set_watched(self, manifest: FeedManifest) -> None:
         paths = _provider_paths(manifest)
         self.content_paths = paths
-        self.content_watched = {
-            str(p.resolve()) for p in paths if p.exists() or p.parent.exists()
-        }
+        self.grade_paths = {entry.path() for root in manifest.providers for entry in root.with_fallbacks()
+                           if entry.type == "grades"}
+        self.content_watched = {str(p.resolve()) for p in paths}
 
     def render(self) -> int:
         return _render_to_cache(self.publisher, self.cache)
 
     def source_status(self) -> list[dict]:
         """Report source timestamps separately from the latest render attempt."""
+        paths = list(self.content_paths)
+        grade_paths = set(self.grade_paths)
         result = []
-        for path in self.content_paths:
+        for path in paths:
             entry: dict = {"path": str(path), "exists": path.exists()}
             try:
-                entry["modified_at_epoch"] = path.stat().st_mtime
-                entry["age_s"] = max(0, time.time() - path.stat().st_mtime)
-                if path.suffix == ".json":
+                stat = path.stat()
+                entry["modified_at_epoch"] = stat.st_mtime
+                entry["age_s"] = max(0, time.time() - stat.st_mtime)
+                if path in grade_paths:
+                    report = read_grades(path)
+                    entry.update(checked_on=report.checked_on.isoformat(), fresh_through=report.fresh_through.isoformat())
+                elif path.suffix == ".json":
                     data = json.loads(path.read_text())
                     if isinstance(data, dict):
                         entry["checked_at"] = data.get("checked_at")
-            except (OSError, ValueError):
-                pass
+            except (OSError, ValueError) as exc:
+                if path in grade_paths:
+                    entry["error"] = "Grades source unavailable or invalid"
+                elif entry["exists"] and path.suffix == ".json":
+                    entry["error"] = f"JSON source unreadable or invalid: {exc}"
             result.append(entry)
         return result
 
@@ -322,13 +505,19 @@ class _LiveRuntime:
         mid-edit save never takes the display down.
         """
         try:
-            manifest = load_manifest(self.manifest_path)
+            raw = self.manifest_path.read_bytes()
+            if raw == self.manifest_bytes:
+                if self.delivery:
+                    self.delivery.config_error = None
+                return True
+            manifest = FeedManifest.from_dict(json.loads(raw))
             publisher = _build_publisher(manifest)
         except Exception:
             if self.delivery:
                 self.delivery.config_error = "Manifest reload failed; keeping previous configuration"
             logger.exception("live: manifest reload failed; keeping previous config")
             return False
+        self.manifest_bytes = raw
         self.publisher = publisher
         self._set_watched(manifest)
         if self.delivery:
@@ -343,11 +532,14 @@ def _render_to_cache(publisher: DisplayPublisher, cache: _BitmapCache) -> int:
     scenes = publisher._collect_scenes()
     slot_count = publisher._resolve_slot_count()
     assignments = publisher.scheduler.assign(scenes, slot_count)
+    show_dots = os.environ.get("RETERMINAL_SLOT_DOTS", "1").strip().lower() not in {"0", "false", "no", "off"}
     entries = {}
     for slot, assignment in sorted(assignments.items()):
         image = publisher.renderer.render(
             assignment.scene, slot=slot, total_slots=slot_count
         )
+        if show_dots:
+            image = stamp_slot_indicator(image, slot, slot_count)
         raw = pil_to_raw(image)
         digest = hashlib.sha256(raw).hexdigest()
         entries[slot] = _BitmapEntry(digest, raw)
@@ -370,29 +562,44 @@ def run_live(
     render_lock = threading.Lock()
 
     # Initial render — populates the cache before the device's first poll.
-    initial = runtime.render()
-    delivery.rendered_at = utc_now()
+    # Keep the health server up even if the first render fails so launchd does
+    # not crash-loop and `reterminal doctor` can report the exact render error.
+    try:
+        initial = runtime.render()
+        with delivery.lock:
+            delivery.rendered_at = utc_now()
+            delivery.render_error = None
+        logger.info(f"live: rendered {initial} slot(s) into cache")
+    except Exception as exc:
+        with delivery.lock:
+            delivery.render_error = str(exc)
+        logger.exception("live: initial render failed; starting server with empty cache")
     content_server = _start_content_server(cache, delivery=delivery, sources=runtime.source_status)
-    logger.info(f"live: rendered {initial} slot(s) into cache")
 
     observer = Observer()
     seen_dirs: set[str] = set()
 
     def _schedule_content_dirs(handler: _PathHandler) -> None:
-        for p in runtime.content_paths:
-            parent = str(p.parent)
-            if p.parent.exists() and parent not in seen_dirs:
+        directories = {p.parent for p in runtime.content_paths} | {p for p in runtime.content_paths if p.is_dir()}
+        for directory in directories:
+            parent = str(directory.resolve())
+            if directory.exists() and parent not in seen_dirs:
                 observer.schedule(handler, parent, recursive=False)
                 seen_dirs.add(parent)
 
     def tick() -> None:
         try:
             with render_lock:
+                # A lost filesystem event must not leave a retired manifest active indefinitely.
+                runtime.reload()
+                _schedule_content_dirs(content_handler)
                 changed = runtime.render()
-                delivery.rendered_at = utc_now()
-                delivery.render_error = None
+                with delivery.lock:
+                    delivery.rendered_at = utc_now()
+                    delivery.render_error = None
         except Exception as exc:
-            delivery.render_error = str(exc)
+            with delivery.lock:
+                delivery.render_error = str(exc)
             logger.exception("live: render failed; keeping previous edition")
             return
         if changed:
@@ -401,28 +608,14 @@ def run_live(
             on_tick(changed)
 
     trigger = _DebouncedTrigger(tick, delay=0.5)
-    content_handler = _PathHandler(lambda p: p in runtime.content_watched, trigger)
-
-    def reload_manifest() -> None:
-        with render_lock:
-            if not runtime.reload():
-                return
-        # A repointed path may live in a not-yet-watched dir.
-        _schedule_content_dirs(content_handler)
-        logger.info(
-            f"live: manifest reloaded; watching {len(runtime.content_watched)} content path(s)"
-        )
-        tick()
-
-    reload_trigger = _DebouncedTrigger(reload_manifest, delay=0.5)
     manifest_str = str(manifest_path)
-    manifest_handler = _PathHandler(lambda p: p == manifest_str, reload_trigger)
-
+    content_handler = _PathHandler(
+        lambda p: p == manifest_str or p in runtime.content_watched or str(Path(p).parent) in runtime.content_watched,
+        trigger,
+    )
+    observer.schedule(content_handler, str(manifest_path.parent), recursive=False)
+    seen_dirs.add(str(manifest_path.parent))
     _schedule_content_dirs(content_handler)
-    # Always schedule the manifest handler (a distinct handler object), even if
-    # its parent dir is already watched for content — watchdog fans events to
-    # every handler registered on a dir.
-    observer.schedule(manifest_handler, str(manifest_path.parent), recursive=False)
     observer.start()
     watched_dirs = len(seen_dirs | {str(manifest_path.parent)})
     logger.info(
@@ -438,7 +631,6 @@ def run_live(
         logger.info("live: stopped")
     finally:
         trigger.cancel()
-        reload_trigger.cancel()
         observer.stop()
         observer.join()
         content_server.shutdown()

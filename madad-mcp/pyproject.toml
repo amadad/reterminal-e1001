@@ -1,0 +1,17 @@
+[project]
+name = "madad-mcp"
+version = "0.1.0"
+requires-python = ">=3.11"
+description = "Local, read-only outing plans, school summaries and kids’ activities"
+dependencies = ["mcp>=2.3.0,<3", "beautifulsoup4>=4.12,<5", "httpx2>=2.16,<3", "typing-extensions>=4.12"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+py-modules = ["madad_mcp", "madad_display", "madad_extensions", "madad_planning", "madad_school", "madad_activities", "madad_wiki", "madad_media", "madad_saved", "plex_connect"]
+
+[project.scripts]
+madad-mcp = "madad_mcp:main"
+madad-plex-connect = "plex_connect:main"

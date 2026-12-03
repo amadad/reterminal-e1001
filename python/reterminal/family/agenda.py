@@ -33,6 +33,31 @@ def calendar_days(parsed: ParsedCalendar, start: date, count: int) -> list[Calen
     return days
 
 
+@dataclass(frozen=True)
+class Routine:
+    item: CalendarItem
+    days: tuple[date, ...]
+
+
+def split_routines(days: list[CalendarDay], min_days: int = 3) -> tuple[list[Routine], list[CalendarDay]]:
+    """Separate same-title, same-start entries on `min_days`+ days from one-off events."""
+    seen: dict[tuple[str, str], list[tuple[date, CalendarItem]]] = {}
+    for day in days:
+        for item in day.items:
+            if item.time:
+                seen.setdefault((item.label, item.time), []).append((day.day, item))
+    repeated = {key: hits for key, hits in seen.items() if len({d for d, _ in hits}) >= min_days}
+    routines = sorted(
+        (Routine(hits[0][1], tuple(sorted({d for d, _ in hits}))) for hits in repeated.values()),
+        key=lambda routine: (_minutes(routine.item.time) or 0, routine.item.label),
+    )
+    remaining = [
+        CalendarDay(day.day, tuple(i for i in day.items if (i.label, i.time) not in repeated), day.available, day.remaining)
+        for day in days
+    ]
+    return routines, remaining
+
+
 def weekend_start(today: date) -> date:
     # Saturday/Sunday share the same weekend; Monday advances to the next one.
     return today + timedelta(days=5 - today.weekday())

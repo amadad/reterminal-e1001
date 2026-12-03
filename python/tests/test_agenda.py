@@ -169,9 +169,12 @@ def test_calendar_empty_today_and_source_stamp_are_truthful(tmp_path, monkeypatc
     import json
     from PIL import ImageDraw
 
+    from zoneinfo import ZoneInfo
+
     today = date.today()
+    checked = datetime.combine(today, datetime.min.time(), ZoneInfo("America/New_York")).replace(hour=9)
     path = tmp_path / "calendar.json"
-    path.write_text(json.dumps({"timezone": "America/New_York", "checked_at": f"{today}T09:00:00-04:00",
+    path.write_text(json.dumps({"timezone": "America/New_York", "checked_at": checked.isoformat(),
                                 "start_date": str(today), "end_date": str(today), "events": []}))
     texts = []
     original = ImageDraw.ImageDraw.text
@@ -210,3 +213,105 @@ def test_next_deduplicates_future_multi_day_events_and_omits_underway_all_day(tm
     ]}))
     events = upcoming_events(parse_calendar(path), datetime(2026, 9, 8, 15))
     assert [(day, event.event_id) for day, event in events] == [(date(2026, 9, 9), "future")]
+
+
+def _drawn_text(monkeypatch):
+    from PIL import ImageDraw
+
+    texts = []
+    original = ImageDraw.ImageDraw.text
+
+    def record(draw, xy, text, *args, **kwargs):
+        texts.append(text)
+        return original(draw, xy, text, *args, **kwargs)
+
+    monkeypatch.setattr(ImageDraw.ImageDraw, "text", record)
+    return texts
+
+
+def test_week_lists_routines_once_and_every_one_off_event(monkeypatch):
+    from pathlib import Path
+    from reterminal.family.agenda import split_routines
+    from reterminal.render.agenda import render_week
+
+    parsed = ParsedCalendar(by_date={
+        date(2026, 9, 28 + offset): [
+            CalendarItem("3:00pm", "Cross Country (Ammar)", None),
+            CalendarItem("5:00pm", f"Errand {offset}a", None),
+            CalendarItem("6:00pm", f"Errand {offset}b", None),
+        ]
+        for offset in range(3)
+    })
+    days = calendar_days(parsed, date(2026, 9, 28), 3)
+    routines, rest = split_routines(days)
+    assert [(r.item.label, len(r.days)) for r in routines] == [("Cross Country (Ammar)", 3)]
+    assert all(len(day.items) == 2 for day in rest)
+    texts = _drawn_text(monkeypatch)
+    render_week(days, source_path=Path("missing"))
+    assert all(f"Errand {offset}{part}" in texts for offset in range(3) for part in "ab")
+    assert any("3pm Cross Country (Ammar) Mon–Wed" in text for text in texts)
+
+
+def test_week_discloses_events_that_do_not_fit(monkeypatch):
+    from pathlib import Path
+    from reterminal.render.agenda import render_week
+
+    parsed = ParsedCalendar(by_date={
+        date(2026, 10, 5 + offset): [CalendarItem(f"{hour}:00pm", f"Event {offset}-{hour}", None) for hour in range(1, 9)]
+        for offset in range(7)
+    })
+    texts = _drawn_text(monkeypatch)
+    render_week(calendar_days(parsed, date(2026, 10, 5), 7), source_path=Path("missing"))
+    shown = sum(text.startswith("Event") for text in texts)
+    assert any(text == f"+{56 - shown} more in calendar" for text in texts)
+
+
+def test_tomorrow_lists_every_event_with_venue_names(monkeypatch):
+    from pathlib import Path
+    from reterminal.family.agenda import CalendarDay
+    from reterminal.render.agenda import render_prepare
+
+    items = (
+        CalendarItem("7:50am", "Math Extra Help", None),
+        CalendarItem("4:15pm", "\U0001f483\U0001f3fb Hip-Hop", None, location="Glen Dance Studio, 3 Park Plaza, Glen Head"),
+        CalendarItem("6:30pm", "\U0001f3c3\U0001f3fb‍♂️ Cross Country", None),
+    )
+    texts = _drawn_text(monkeypatch)
+    render_prepare(CalendarDay(date(2026, 9, 28), items, True), source_path=Path("missing"))
+    assert {"7:50am", "Math Extra Help", "4:15pm", "Hip-Hop", "Glen Dance Studio", "6:30pm", "Cross Country"} <= set(texts)
+
+
+def test_week_uses_spare_lines_for_the_full_event_title(tmp_path, monkeypatch):
+    from reterminal.family.agenda import CalendarDay
+    from reterminal.render.agenda import render_week
+
+    label = "Morning rehearsal for the community orchestra"
+    texts = _drawn_text(monkeypatch)
+    render_week([CalendarDay(date(2026, 11, 23), (CalendarItem("8:00am", label, None),), True)],
+                source_path=tmp_path / "missing")
+    index = texts.index("8am")
+    assert " ".join(texts[index + 1:]) == label
+
+
+def test_quiet_now_enlarges_time_and_weekend_widens_populated_day(monkeypatch):
+    from PIL import ImageDraw
+    from reterminal.family.agenda import CalendarDay
+    from reterminal.render.agenda import render_day_columns
+    from reterminal.render.kitchen import AGENDA_TITLE, GUTTER, MARGIN, WIDTH
+
+    drawn = {}
+    original = ImageDraw.ImageDraw.text
+
+    def record(draw, xy, text, *args, **kwargs):
+        drawn[text] = (xy[0], kwargs["font"])
+        return original(draw, xy, text, *args, **kwargs)
+
+    monkeypatch.setattr(ImageDraw.ImageDraw, "text", record)
+    item = CalendarItem("9:30am", "Music", None)
+    first = CalendarDay(date(2026, 11, 28), (), True)
+    second = CalendarDay(date(2026, 11, 29), (item,), True)
+    render_day_columns([first, second], title="Now", headings=("Today", "Tomorrow"), source_path=None)
+    assert drawn["9:30am"][1] == AGENDA_TITLE
+    render_day_columns([first, second], title="Weekend", headings=("Saturday", "Sunday"), source_path=None)
+    weekend_x = drawn["Sunday"][0]
+    assert MARGIN < weekend_x < (WIDTH + GUTTER) // 2

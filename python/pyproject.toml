@@ -7,14 +7,14 @@ name = "reterminal"
 dynamic = ["version"]
 description = "HTTP client and CLI for Seeed reTerminal E1001 ePaper display"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = "MIT"
 authors = [
     {name = "reterminal contributors"}
 ]
 dependencies = [
     "requests>=2.31.0",
-    "Pillow>=10.0.0",
+    "Pillow>=13.0.0",
     "typer>=0.9.0",
     "loguru>=0.7.0",
     "tenacity>=8.2.0",
@@ -49,4 +49,4 @@ reterminal = ["assets/fonts/*.ttf", "assets/fonts/OFL.txt"]
 
 [tool.ruff]
 line-length = 100
-target-version = "py310"
+target-version = "py311"

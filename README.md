@@ -43,11 +43,9 @@ See:
 - render editorial monochrome layouts
 - preview locally or push to the device
 
-For an automatically advancing kitchen calendar, preview
-`python/examples/kitchen-calendar.json`: **Now, Week, Quest/Tomorrow, Weekend**.
-Expired quests yield to tomorrow's calendar details. See [the kitchen SOP](docs/kitchen-display-sop.md),
-[structured calendar acquisition](docs/calendar-source.md), and
-[delivery verification](docs/delivery.md) for activation, freshness, and device receipts.
+The everyday edition has four pages: **Now, Outings, School, and At home**.
+The publisher watches the family calendar, outing comparison, grades and playbook
+projections. [Kitchen setup](docs/kitchen-display-sop.md) · [Device delivery](docs/delivery.md)
 
 ### Removed legacy page system
 
@@ -58,6 +56,12 @@ The older fixed page modules have been removed. The active direction is provider
 For connection and troubleshooting notes, including USB-vs-HTTP and Python/uv path rules, see `docs/access.md`.
 
 ### 1. Install the Python package
+
+Use Python 3.11 or newer. The existing school fetch supplies quarter grades and schoolwork.
+
+The family MCP compares outings and zabiha meal stops, reads school and wiki records,
+suggests kids’ activities, and connects to Plex viewing history. It includes a private
+browser overview and a four-page kitchen preview. [Madad MCP setup](madad-mcp/README.md)
 
 ```bash
 cd python

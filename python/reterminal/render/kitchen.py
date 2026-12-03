@@ -19,7 +19,8 @@ FONT_FILES = {
 
 @lru_cache(maxsize=128)
 def font(size: int, weight: str = "regular") -> ImageFont.ImageFont:
-    return ImageFont.truetype(str(FONT_FILES[weight]), size)
+    # Pillow otherwise switches shaping engines when an optional system library appears.
+    return ImageFont.truetype(str(FONT_FILES[weight]), size, layout_engine=ImageFont.Layout.BASIC)
 
 
 def to_1bit(img: Image.Image) -> Image.Image:
@@ -100,6 +101,10 @@ AGENDA_BODY = font(28)
 AGENDA_LABEL = font(18, "bold")
 AGENDA_TITLE = font(34, "bold")
 AGENDA_LEADING = 36
+AGENDA_BODY_BOLD = font(28, "bold")
+# Dense agenda rows (Now, Week, Weekend): one event per line, time in a gutter.
+AGENDA_ROW = font(24)
+AGENDA_ROW_LEADING = 28
 
 # Iconography: the one canonical tag→shape map (viz.py owns the primitives),
 # centralized so events and comingup share it instead of each defining a copy.
@@ -143,10 +148,10 @@ def draw_rule(draw: ImageDraw.ImageDraw, y: int, *, x0: int = MARGIN, x1: int | 
 
 def render_notice(title: str, message: str, detail: str | None = None) -> Image.Image:
     img, draw = new_canvas()
-    draw_kicker(draw, title)
-    draw.text((MARGIN, 190), message, font=font(34, "bold"), fill=0)
+    draw_kicker(draw, title, label_font=AGENDA_LABEL)
+    draw.text((MARGIN, 190), truncate_text(draw, message, AGENDA_TITLE, WIDTH - 2 * MARGIN), font=AGENDA_TITLE, fill=0)
     if detail:
-        draw.text((MARGIN, 238), truncate_text(draw, detail, META, WIDTH - 2 * MARGIN), font=META, fill=0)
+        draw.text((MARGIN, 238), truncate_text(draw, detail, BODY, WIDTH - 2 * MARGIN), font=BODY, fill=0)
     return to_1bit(img)
 
 
@@ -175,3 +180,81 @@ def draw_calendar_stamp(
         label = "STALE · " + label
     draw_rule(draw, 446)
     draw.text((MARGIN, 450), label, font=AGENDA_LABEL, fill=0)
+
+
+def stamp_slot_indicator(image: Image.Image, slot: int, total_slots: int) -> Image.Image:
+    """Stamp a subtle monochrome page-dot indicator (● ○ ○ ○) in the bottom-right corner."""
+    if total_slots <= 1 or not 0 <= slot < total_slots:
+        return image
+    canvas = image.copy()
+    draw = ImageDraw.Draw(canvas)
+    draw.fontmode = "1"
+    radius = 3
+    spacing = 12
+    total_w = (total_slots - 1) * spacing + radius * 2
+    x0 = WIDTH - MARGIN - total_w
+    cy = HEIGHT - 15
+    # Small white halo so dots stay legible over any footer rule or texture.
+    draw.rectangle(
+        [x0 - 5, cy - radius - 4, WIDTH - MARGIN + 5, cy + radius + 4],
+        fill=255 if canvas.mode != "1" else 1,
+    )
+    ink = 0
+    for idx in range(total_slots):
+        cx = x0 + radius + idx * spacing
+        box = [cx - radius, cy - radius, cx + radius, cy + radius]
+        if idx == slot:
+            draw.ellipse(box, fill=ink, outline=ink)
+        else:
+            draw.ellipse(box, outline=ink, width=1)
+    return canvas
+
+
+class CardBuilder:
+    """Vertical-flow layout helper for 800×480 monochrome kitchen cards.
+
+    Tracks the vertical cursor ``y`` automatically so new cards can compose
+    kicker, headings, wrapped body text, rules, and footers without hand-coding
+    pixel offsets.
+    """
+
+    def __init__(self, kicker: str, *, right: str | None = None, label_font: ImageFont.ImageFont = AGENDA_LABEL):
+        self.image, self.draw = new_canvas()
+        self.width = WIDTH - 2 * MARGIN
+        self.y = draw_kicker(self.draw, kicker, right=right, label_font=label_font) + 8
+
+    def space(self, px: int = BASE * 2) -> CardBuilder:
+        self.y += px
+        return self
+
+    def rule(self, *, gap_before: int = 8, gap_after: int = 12) -> CardBuilder:
+        self.y += gap_before
+        draw_rule(self.draw, self.y)
+        self.y += gap_after
+        return self
+
+    def text(
+        self,
+        content: str,
+        *,
+        face: ImageFont.ImageFont = AGENDA_BODY,
+        leading: int = AGENDA_LEADING,
+        max_lines: int = 2,
+        gap_after: int = 10,
+    ) -> CardBuilder:
+        from reterminal.render.layout import clamp_lines, wrap_text
+
+        lines = clamp_lines(self.draw, wrap_text(self.draw, content, face, self.width), face, self.width, max_lines)
+        for line in lines:
+            self.draw.text((MARGIN, self.y), line, font=face, fill=0)
+            self.y += leading
+        self.y += gap_after
+        return self
+
+    def footer(self, content: str, *, face: ImageFont.ImageFont = AGENDA_LABEL) -> CardBuilder:
+        draw_rule(self.draw, 446)
+        self.draw.text((MARGIN, 452), truncate_text(self.draw, content, face, self.width), font=face, fill=0)
+        return self
+
+    def build(self) -> Image.Image:
+        return to_1bit(self.image)

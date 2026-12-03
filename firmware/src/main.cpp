@@ -102,18 +102,27 @@ WebServer server(80);
 uint8_t* uploadBuffer = nullptr;
 size_t uploadBytesReceived = 0;
 int uploadTargetPage = -1;
+bool uploadOverflow = false;
 
 // ---- RTC state (survives deep sleep, lost on poweron) ----
-const uint32_t RTC_MAGIC = 0x52455447;  // RTC layout includes display hash and poll deadline
+const uint32_t RTC_MAGIC = 0x52455448;  // RTC layout includes display hash, poll deadline, and fault count
 RTC_DATA_ATTR uint32_t rtcMagic = 0;
 RTC_DATA_ATTR uint32_t bootCount = 0;
 RTC_DATA_ATTR char rtcDisplayedHash[65] = {};
 RTC_DATA_ATTR int rtcVisibleSlot = 0;
 RTC_DATA_ATTR int64_t nextPollAtUs = 0;
+RTC_DATA_ATTR uint8_t consecutiveFailures = 0;
+const uint16_t LOW_BATTERY_MV = 3500;
+const uint32_t MIN_POLL_INTERVAL_S = 60;
+const uint32_t MAX_POLL_INTERVAL_S = 36000;  // 10h cap for overnight quiet hours
+const uint32_t TRANSIENT_WIFI_RETRY_S = 300; // 5m single retry on first Wi-Fi blip
 
 // ---- Diagnostic mode (long-press right) ----
 bool diagnosticMode = false;
 unsigned long diagnosticEntryMs = 0;
+uint8_t diagnosticSample = 0;
+uint8_t diagnosticStable = 0;
+unsigned long diagnosticSampleMs = 0;
 const char* wakeReason = "boot";
 String pullOutcome = "not_attempted";
 String pullError;
@@ -192,11 +201,17 @@ void eventLogAppend(uint8_t code) {
   slot.boot_count = bootCount;
   eventLogHeader.write_index = (eventLogHeader.write_index + 1) % EVENT_LOG_CAPACITY;
   eventLogHeader.total_appended++;
-  File f = LittleFS.open(EVENT_LOG_PATH, "w");
+  String temporary = String(EVENT_LOG_PATH) + ".tmp";
+  File f = LittleFS.open(temporary, "w");
   if (!f) return;
-  f.write(reinterpret_cast<const uint8_t*>(&eventLogHeader), sizeof(eventLogHeader));
-  f.write(reinterpret_cast<const uint8_t*>(eventLogBuffer), sizeof(eventLogBuffer));
+  size_t w1 = f.write(reinterpret_cast<const uint8_t*>(&eventLogHeader), sizeof(eventLogHeader));
+  size_t w2 = f.write(reinterpret_cast<const uint8_t*>(eventLogBuffer), sizeof(eventLogBuffer));
   f.close();
+  if (w1 == sizeof(eventLogHeader) && w2 == sizeof(eventLogBuffer)) {
+    if (!LittleFS.rename(temporary, EVENT_LOG_PATH)) LittleFS.remove(temporary);
+  } else {
+    LittleFS.remove(temporary);
+  }
 }
 
 const char* eventName(uint8_t c) {
@@ -228,6 +243,32 @@ void printCentered(const char* text, int y) {
   display.print(text);
 }
 
+void drawFaultBadgeIfNeeded() {
+  uint16_t mv = readBatteryMv();
+  const char* label = nullptr;
+  if (mv > 0 && mv < LOW_BATTERY_MV) {
+    label = "LOW BATTERY";
+  } else if (consecutiveFailures >= 3) {
+    label = "OFFLINE";
+  }
+  if (!label) return;
+  // Tiny high-contrast corner pill rendered only on fault; zero chrome on healthy days.
+  display.setFont(nullptr);
+  display.setTextSize(2);
+  int16_t x1, y1; uint16_t w, h;
+  display.getTextBounds(label, 0, 0, &x1, &y1, &w, &h);
+  int padX = 8, padY = 5;
+  int boxW = w + padX * 2;
+  int boxH = h + padY * 2;
+  int bx = DISPLAY_WIDTH - boxW - 12;
+  int by = 10;
+  display.fillRect(bx, by, boxW, boxH, GxEPD_BLACK);
+  display.setTextColor(GxEPD_WHITE);
+  display.setCursor(bx + padX, by + padY);
+  display.print(label);
+  display.setTextSize(1);
+}
+
 void showPage(int page) {
   display.setFullWindow();
   display.firstPage();
@@ -241,6 +282,7 @@ void showPage(int page) {
       printCentered(PAGE_NAMES[page], 200);
       printCentered("No image loaded", 260);
     }
+    drawFaultBadgeIfNeeded();
     delay(1);
   } while (display.nextPage());
   display.hibernate();
@@ -320,12 +362,18 @@ bool loadSlotFromFlash(int page) {
 
 void saveState() {
   if (!fsReady) return;
-  File f = LittleFS.open(STATE_FILE, "w");
+  String temporary = String(STATE_FILE) + ".tmp";
+  File f = LittleFS.open(temporary, "w");
   if (!f) return;
   JsonDocument doc;
   doc["currentPage"] = currentPage;
-  serializeJson(doc, f);
+  size_t written = serializeJson(doc, f);
   f.close();
+  if (written > 0) {
+    if (!LittleFS.rename(temporary, STATE_FILE)) LittleFS.remove(temporary);
+  } else {
+    LittleFS.remove(temporary);
+  }
 }
 
 int loadState() {
@@ -351,8 +399,14 @@ int64_t clockUs() {
   return static_cast<int64_t>(now.tv_sec) * 1000000LL + now.tv_usec;
 }
 
+void schedulePollAfter(uint32_t seconds) {
+  if (seconds < MIN_POLL_INTERVAL_S) seconds = MIN_POLL_INTERVAL_S;
+  if (seconds > MAX_POLL_INTERVAL_S) seconds = MAX_POLL_INTERVAL_S;
+  nextPollAtUs = clockUs() + static_cast<int64_t>(seconds) * 1000000LL;
+}
+
 void scheduleNextPoll() {
-  nextPollAtUs = clockUs() + static_cast<int64_t>(RETERMINAL_WAKE_INTERVAL_S) * 1000000LL;
+  schedulePollAfter(RETERMINAL_WAKE_INTERVAL_S);
 }
 
 bool connectWifi(unsigned long timeout_ms) {
@@ -447,6 +501,9 @@ int wakePoll() {
   if (parsed != DeserializationError::Ok || !doc["hashes"].is<JsonObject>()) {
     pullError = "invalid_hash_manifest";
     return 0;
+  }
+  if (doc["next_poll_s"].is<uint32_t>()) {
+    schedulePollAfter(doc["next_poll_s"].as<uint32_t>());
   }
 
   int updated = 0;
@@ -549,8 +606,18 @@ void postReceipt() {
 }
 
 void pullAndReport() {
-  int updated = wakePoll();
-  if (updated > 0) showPage(currentPage);
+  uint8_t prevFailures = consecutiveFailures;
+  wakePoll();
+  if (pullOutcome == "updated" || pullOutcome == "unchanged") {
+    consecutiveFailures = 0;
+  } else if (consecutiveFailures < 255) {
+    consecutiveFailures++;
+  }
+  bool faultTransition = (prevFailures < 3 && consecutiveFailures >= 3) ||
+                         (prevFailures >= 3 && consecutiveFailures == 0);
+  if (faultTransition || (pageLoaded[currentPage] && strcmp(rtcDisplayedHash, storedHashes[currentPage]) != 0)) {
+    showPage(currentPage);
+  }
   eventLogAppend(pullOutcome == "updated" ? EVENT_PULL_UPDATED
                  : pullOutcome == "unchanged" ? EVENT_PULL_UNCHANGED
                  : pullOutcome == "partial" ? EVENT_PULL_PARTIAL : EVENT_PULL_ERROR);
@@ -568,10 +635,10 @@ void enterDeepSleep() {
   WiFi.mode(WIFI_OFF);
 
   int64_t now = clockUs();
-  int64_t interval = static_cast<int64_t>(RETERMINAL_WAKE_INTERVAL_S) * 1000000LL;
+  int64_t maxInterval = static_cast<int64_t>(MAX_POLL_INTERVAL_S) * 1000000LL;
   // Keep the original deadline through navigation wakes. A due poll wakes in
   // one second, after this button interaction, instead of being postponed.
-  if (nextPollAtUs <= 0 || nextPollAtUs > now + interval) scheduleNextPoll();
+  if (nextPollAtUs <= 0 || nextPollAtUs > now + maxInterval) scheduleNextPoll();
   int64_t remaining = nextPollAtUs - now;
   uint64_t sleepUs = remaining > 1000000LL ? remaining : 1000000ULL;
   esp_sleep_enable_timer_wakeup(sleepUs);
@@ -603,6 +670,35 @@ bool isLongRightPress() {
   return digitalRead(BTN_RIGHT) == LOW;
 }
 
+void navigate(int delta) {
+  currentPage = (currentPage + NUM_PAGES + delta) % NUM_PAGES;
+  rtcVisibleSlot = currentPage;
+  showPage(currentPage);
+  if (delta != 0) saveState();
+}
+
+uint8_t pressedButtons() {
+  return (digitalRead(BTN_LEFT) == LOW ? 1 : 0)
+       | (digitalRead(BTN_MIDDLE) == LOW ? 2 : 0)
+       | (digitalRead(BTN_RIGHT) == LOW ? 4 : 0);
+}
+
+void pollDiagnosticButtons() {
+  uint8_t sample = pressedButtons();
+  unsigned long now = millis();
+  if (sample != diagnosticSample) {
+    diagnosticSample = sample;
+    diagnosticSampleMs = now;
+  } else if (sample != diagnosticStable && now - diagnosticSampleMs >= 40) {
+    uint8_t previous = diagnosticStable;
+    diagnosticStable = sample;
+    if (previous != 0) return;
+    if (sample == 1) navigate(-1);
+    if (sample == 2) navigate(1);
+    if (sample == 4) navigate(0);
+  }
+}
+
 void handleButtonWake() {
   uint64_t mask = esp_sleep_get_ext1_wakeup_status();
   if (mask & (1ULL << BTN_RIGHT)) {
@@ -610,17 +706,11 @@ void handleButtonWake() {
       diagnosticMode = true;
       return;
     }
-    showPage(currentPage);
+    navigate(0);
   } else if (mask & (1ULL << BTN_LEFT)) {
-    currentPage = (currentPage - 1 + NUM_PAGES) % NUM_PAGES;
-    rtcVisibleSlot = currentPage;
-    showPage(currentPage);
-    saveState();
+    navigate(-1);
   } else if (mask & (1ULL << BTN_MIDDLE)) {
-    currentPage = (currentPage + 1) % NUM_PAGES;
-    rtcVisibleSlot = currentPage;
-    showPage(currentPage);
-    saveState();
+    navigate(1);
   }
 }
 
@@ -682,10 +772,24 @@ void handleEventLog() {
   sendJson(200, body);
 }
 
+bool parseSlotArg(const String& arg, int& out) {
+  if (arg.length() == 0) return false;
+  for (size_t i = 0; i < arg.length(); i++) {
+    if (arg[i] < '0' || arg[i] > '9') return false;
+  }
+  int value = arg.toInt();
+  if (value < 0 || value >= NUM_PAGES) return false;
+  out = value;
+  return true;
+}
+
 void handleSnapshot() {
   int page = currentPage;
   String arg = server.arg("page");
-  if (arg.length() > 0) page = arg.toInt();
+  if (arg.length() > 0 && !parseSlotArg(arg, page)) {
+    sendJson(400, "{\"error\":\"bad page\"}");
+    return;
+  }
   if (page < 0 || page >= NUM_PAGES || !pageLoaded[page] || !pageStorage[page]) {
     sendJson(404, "{\"error\":\"no bitmap\"}");
     return;
@@ -700,14 +804,17 @@ void handleImageUpload() {
   HTTPUpload& upload = server.upload();
   if (upload.status == UPLOAD_FILE_START) {
     uploadBytesReceived = 0;
-    String arg = server.arg("page");
-    uploadTargetPage = (arg.length() > 0) ? arg.toInt() : -1;
+    uploadOverflow = false;
+    int parsed = -1;
+    uploadTargetPage = parseSlotArg(server.arg("page"), parsed) ? parsed : -1;
     if (!uploadBuffer) {
       uploadBuffer = (uint8_t*)ps_malloc(IMAGE_BYTES);
       if (!uploadBuffer) uploadBuffer = (uint8_t*)malloc(IMAGE_BYTES);
     }
   } else if (upload.status == UPLOAD_FILE_WRITE) {
-    if (uploadBuffer && uploadBytesReceived + upload.currentSize <= IMAGE_BYTES) {
+    if (uploadBytesReceived + upload.currentSize > IMAGE_BYTES) {
+      uploadOverflow = true;
+    } else if (uploadBuffer) {
       memcpy(uploadBuffer + uploadBytesReceived, upload.buf, upload.currentSize);
       uploadBytesReceived += upload.currentSize;
     }
@@ -719,7 +826,7 @@ void handleImageRaw() {
     sendJson(400, "{\"error\":\"bad page\"}");
     return;
   }
-  if (uploadBytesReceived != IMAGE_BYTES || !uploadBuffer ||
+  if (uploadOverflow || uploadBytesReceived != IMAGE_BYTES || !uploadBuffer ||
       !pageStorage[uploadTargetPage]) {
     sendJson(400, "{\"error\":\"bad upload\"}");
     return;
@@ -762,6 +869,8 @@ void handleSleep() {
 
 void enterDiagnosticMode() {
   diagnosticEntryMs = millis();
+  diagnosticStable = diagnosticSample = pressedButtons();
+  diagnosticSampleMs = diagnosticEntryMs;
   WiFi.setSleep(false);
   server.on("/status", HTTP_GET, handleStatus);
   server.on("/eventlog", HTTP_GET, handleEventLog);
@@ -801,6 +910,7 @@ void setup() {
     rtcDisplayedHash[0] = 0;
     rtcVisibleSlot = 0;
     nextPollAtUs = 0;
+    consecutiveFailures = 0;
   }
   bootCount++;
   usbSerial.printf("\nWake cause=%d firstBoot=%d bootCount=%lu\n",
@@ -854,12 +964,13 @@ void setup() {
     handleButtonWake();
     if (diagnosticMode) {
       // Need WiFi for the fresh pull and HTTP API in diagnostic mode.
-      scheduleNextPoll();
+      // Only reset the next poll deadline once WiFi actually connects.
       if (!connectWifi(15000)) {
         eventLogAppend(EVENT_WIFI_FAIL);
         enterDeepSleep();
         return;
       }
+      scheduleNextPoll();
       wakeReason = "diagnostic";
       pullAndReport();
       enterDiagnosticMode();
@@ -875,6 +986,10 @@ void setup() {
       wakeReason = "timer";
       pullAndReport();
     } else {
+      uint8_t prevFailures = consecutiveFailures;
+      if (consecutiveFailures < 255) consecutiveFailures++;
+      if (consecutiveFailures == 1) schedulePollAfter(TRANSIENT_WIFI_RETRY_S);
+      if (prevFailures < 3 && consecutiveFailures >= 3) showPage(currentPage);
       eventLogAppend(EVENT_WIFI_FAIL);
     }
     enterDeepSleep();
@@ -896,8 +1011,10 @@ void setup() {
     }
     pullAndReport();
     beep(100);
-  } else if (firstBoot) {
-    showCenteredScreen("WiFi connect failed", "Check platformio.local.ini");
+  } else {
+    if (firstBoot) {
+      showCenteredScreen("WiFi connect failed", "Check platformio.local.ini");
+    }
     eventLogAppend(EVENT_WIFI_FAIL);
   }
   enterDeepSleep();
@@ -918,5 +1035,6 @@ void loop() {
   }
   ArduinoOTA.handle();
   server.handleClient();
+  pollDiagnosticButtons();
   delay(10);
 }

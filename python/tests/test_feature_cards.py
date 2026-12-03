@@ -174,3 +174,26 @@ def test_trip_expiry_is_explicit_and_inclusive(tmp_path, monkeypatch):
     assert len(provider.fetch()) == 1
     Clock.current = date(2026, 8, 31)
     assert provider.fetch() == []
+
+
+def test_wiki_projects_only_selected_fields_and_falls_back_when_expired(tmp_path):
+    from reterminal.providers.features import parse_wiki
+    from reterminal.providers.manifest import FeedManifest, build_providers
+
+    card = tmp_path / "wiki.md"
+    content = ("# Private notes\n- **Body:** Private context\n"
+               "```markdown\n## Kitchen Display\n- **Body:** Example only\n```\n## Kitchen Display\n"
+               "- **Title:** Garden\n- **Body:** Water the seedlings.\n- **Valid until:** 2099-06-01\n"
+               "# Other page\n- **Body:** Confidential\n")
+    card.write_text(content)
+    assert parse_wiki(card).body == "Water the seedlings."
+    other = tmp_path / "calendar.md"
+    other.write_text(f"## {date.today()}\n")
+    manifest = FeedManifest.from_dict({"providers": [
+        {"type": "wiki", "path": str(card), "slot": 3,
+         "fallback": {"type": "calendar", "view": "weekend", "path": str(other)}}
+    ]})
+    provider = build_providers(manifest)[0]
+    assert provider.fetch()[0].id == "family-wiki"
+    card.write_text(content.replace("2099-06-01", "2000-06-01"))
+    assert provider.fetch()[0].id == "calendar-weekend"

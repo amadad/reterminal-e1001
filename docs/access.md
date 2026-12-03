@@ -123,15 +123,24 @@ the API. Navigation preserves the poll deadline only after the new flash.
 Verify the server from both sides of the host network stack:
 
 ```bash
-curl -fsS --max-time 3 http://127.0.0.1:8765/content-hash
-curl -fsS --max-time 3 http://<macbook-lan-ip>:8765/content-hash
+curl --noproxy '*' -fsS --max-time 3 http://127.0.0.1:8765/health
+curl --noproxy '*' -fsS --max-time 3 http://<macbook-lan-ip>:8765/health
 ```
 
-If localhost responds but the LAN IP connects and hangs, macOS Application
-Firewall is blocking the Python runtime that `uv` uses for the publisher. The
-device uses the LAN path, so localhost success alone is not enough.
+When only loopback answers, check the listener and test the same publisher on
+the LAN address using the exact Python executable launchd runs. A TCP connect
+can succeed while HTTP times out. The same Mac can allow one Python executable
+to receive LAN traffic and deny another even when Application Firewall is off.
+Use `/health` for host probes so they do not replace the recorded device poll.
+After a Python upgrade, check a real device receipt.
 
-Allow and unblock the exact `Python.app`, then restart the publisher:
+For a dedicated LAN-tested runtime, create a locked virtual environment with
+`UV_PROJECT_ENVIRONMENT="$PWD/python/.venv-publisher" uv --directory python sync --locked --python /path/to/python`
+from the repository root and restart the publisher. The launch wrapper picks
+that environment while CLI tools continue to use the project's normal environment.
+
+If Application Firewall explicitly blocks the listener, allow the exact
+`Python.app`, then restart the publisher:
 
 ```bash
 /usr/libexec/ApplicationFirewall/socketfilterfw --add /path/to/Python.app

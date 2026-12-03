@@ -1,8 +1,8 @@
 {
   "providers": [
-    {"type": "calendar", "path": "~/reterminal-content/family/calendar.md", "view": "now", "slot": 0},
-    {"type": "calendar", "path": "~/reterminal-content/family/calendar.md", "view": "week", "slot": 1},
-    {"type": "quest", "path": "~/reterminal-content/family/quest.md", "slot": 2, "fallback": {"type": "calendar", "path": "~/reterminal-content/family/calendar.md", "view": "prepare"}},
-    {"type": "calendar", "path": "~/reterminal-content/family/calendar.md", "view": "weekend", "slot": 3}
+    {"type": "calendar", "path": "~/reterminal-content/family/calendar.json", "view": "now", "slot": 0},
+    {"type": "family_plan", "path": "~/reterminal-content/family/comparison.json", "slot": 1},
+    {"type": "grades", "student": "Student", "path": "~/reterminal-content/family/grades.json", "slot": 2},
+    {"type": "at_home", "path": "~/reterminal-content/family/at-home.json", "slot": 3}
   ]
 }

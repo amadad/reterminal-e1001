@@ -114,6 +114,7 @@ def render_photo(photo: Path) -> Image.Image:
         dithered = _dither_full_bleed(photo, target_w=WIDTH, target_h=photo_h)
         img.paste(dithered, (0, 0))
         draw = ImageDraw.Draw(img)
+        draw.fontmode = "1"
         draw.rectangle([0, photo_h, WIDTH, HEIGHT], fill=255)
         draw.line([(0, photo_h), (WIDTH, photo_h)], fill=0, width=1)
         caption_f = font(22, "bold")

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import json
 from pathlib import Path
 import subprocess
@@ -218,8 +218,13 @@ def run_doctor(
                 if report.publisher.get(key):
                     report.errors.append(str(report.publisher[key]))
             for source in report.publisher.get("sources", []):
-                if not source.get("exists"):
+                if source.get("error"):
+                    report.errors.append(str(source["error"]))
+                elif not source.get("exists"):
                     report.warnings.append(f"Source unavailable: {source.get('path')}")
+                elif source.get("fresh_through"):
+                    if date.today() > date.fromisoformat(source["fresh_through"]):
+                        report.errors.append(f"Source check expired after {source['fresh_through']}: {source.get('path')}")
                 elif source.get("checked_at"):
                     checked = datetime.fromisoformat(source["checked_at"].replace("Z", "+00:00"))
                     if checked.tzinfo is None or (datetime.now(timezone.utc) - checked).total_seconds() > 7200:

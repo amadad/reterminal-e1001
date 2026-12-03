@@ -21,7 +21,7 @@ The older fixed-page modules have been removed; provider manifests are the activ
 
 Based on live probing plus USB bootloader interrogation on a macOS host:
 
-- tracked firmware is a deep-sleep HTTP client: timer wakes fetch `/content-hash`, download changed `/content/slot-N` bitmaps, persist them, refresh, then sleep
+- tracked firmware is a deep-sleep HTTP client: timer wakes fetch `/content-hash` (including optional host-advised `next_poll_s` for adaptive overnight/peak sleep), download changed `/content/slot-N` bitmaps, persist them atomically to LittleFS, refresh only when the visible slot changed or a fault badge transitions (`LOW BATTERY` / `OFFLINE`), post `/receipt`, then sleep
 - the display contract is `800x480`, `1-bit`, `48000` bytes per raw image
 - firmware allocates **4** physical slots with neutral names `slot-0..slot-3`
 - a 3-second right-button hold opens a 10-minute diagnostic window exposing `/status`, `/eventlog`, `/snapshot`, `/imageraw`, `/page`, and `/sleep`
@@ -63,6 +63,7 @@ reterminal-e1001/
 │       ├── protocols.py
 │       └── probe.py
 ├── docs/
+├── madad-mcp/                   # read-only family MCP server, Clubhouse deck, and display health tool
 └── artifacts/
 ```
 
@@ -115,7 +116,7 @@ The old fixed-page `refresh` / `watch` CLI commands and `reterminal/pages/*` mod
 
 ## Live feed architecture
 
-The everyday kitchen edition uses **three calendar pages plus a current Quest or Tomorrow fallback**, watched via FSEvents by `reterminal publish --watch`. Machine-specific source paths and live slot ownership belong in the ignored `python/examples/kitchen-display.local.json`; `python/examples/kitchen-calendar.json` defines the everyday edition, while `kitchen-display.json` remains a mixed-provider compatibility example. Rendering reads local sources without requiring calendar/chat/cloud APIs. The explicit `calendar-export` command acquires a structured Google Calendar projection through the installed gws CLI; markdown projections remain supported.
+The everyday kitchen edition uses **Now, Outings, School, and At home**, watched via FSEvents by `reterminal publish --watch`. Machine-specific source paths and live slot ownership belong in the ignored `python/examples/kitchen-display.local.json`; `python/examples/kitchen-calendar.json` defines the everyday edition, while `kitchen-display.json` remains a mixed-provider compatibility example. Rendering reads local sources without requiring calendar/chat/cloud APIs. The explicit `calendar-export` command acquires a structured Google Calendar projection through the installed gws CLI; markdown projections remain supported.
 
 ```
 Google Family Calendar exporter ─►  manifest-selected calendar.md or calendar JSON
@@ -132,10 +133,10 @@ Google Family Calendar exporter ─►  manifest-selected calendar.md or calenda
 
 Everyday edition (check the local manifest for actual activation):
 
-- **slot 0**: `calendar`, `view: now` (the default) — today/tomorrow. Absolute-date sections distinguish missing data from no scheduled events.
-- **slot 1**: `calendar`, `view: week` — first event on up to four scheduled days within the next week, with counts for extra events.
-- **slot 2**: optional current `quest`, falling back to `calendar`, `view: prepare` — tomorrow's first event and its recorded location. Missing, invalid, and expired quests yield their slot automatically.
-- **slot 3**: `calendar`, `view: weekend` — Saturday/Sunday plans, advancing on Monday.
+- **slot 0**: the calendar provider’s `now` view shows today and tomorrow.
+- **slot 1**: `family_plan` renders the private Madad outing comparison.
+- **slot 2**: `grades` shows previous and current marks plus one item from an optional schoolwork archive.
+- **slot 3**: `at_home` rotates one playbook activity and one chore each day.
 
 The calendar exporter runs every 20 minutes as system LaunchDaemon `sh.reterminal.family-calendar`; the continuous publisher is `sh.reterminal.publish` in the same system domain. Use `launchctl print system/<label>` for current state and `sudo launchctl kickstart -k system/sh.reterminal.publish` after Python code changes. Manifest edits hot-reload configuration but cannot reload already-imported Python modules. No new cron is needed for these calendar views. Date selection lives in `family/agenda.py`, composition in `render/agenda.py`, and adapter wiring in `providers/calendar.py`.
 
@@ -151,7 +152,7 @@ The wiring lives in a provider manifest such as `python/examples/kitchen-display
 
 Markdown sources can be linted with `reterminal lint --feed <manifest>`; `reterminal doctor --feed <manifest>` runs the same lint as part of standard health checks (use `--skip-lint` to opt out). Generated/local feeds surface a black `STALE` pill when file mtime is authoritative: calendar 2h, missions 3d, events/activities 14d. Canonical trip/quest/camps pages use explicit reviewed/valid-through content instead, so unrelated private-page edits do not change pixels.
 
-Beyond the original markdown providers, `quest` and `trip` can take a slot by reading an explicit display-safe wiki block: `{"type": "quest"|"trip", "path": "<wiki-page>", "slot": N}`. Their 1-bit feature artwork is deterministic and snapshot-tested; they never invoke an image model at render time. A `photo` provider can also take any slot: `{"type": "photo", "path": "<folder>", "mode": "newest"|"daily", "slot": N}`. It Floyd-Steinberg dithers a chosen image full-bleed (with optional caption from a sidecar `.txt`); see `python/reterminal/providers/photos.py`. Curating the source folder matters more than the renderer — high-contrast portraits, line art, and B&W photography survive 1-bit rendering; phone snapshots and busy color images do not.
+Beyond the original markdown providers, `wiki`, `quest` and `trip` can take a slot by reading an explicit display-safe wiki block: `{"type": "wiki"|"quest"|"trip", "path": "<wiki-page>", "slot": N}`. Their 1-bit feature artwork is deterministic and snapshot-tested; they never invoke an image model at render time. A `photo` provider can also take any slot: `{"type": "photo", "path": "<folder>", "mode": "newest"|"daily", "slot": N}`. It Floyd-Steinberg dithers a chosen image full-bleed (with optional caption from a sidecar `.txt`); see `python/reterminal/providers/photos.py`. Curating the source folder matters more than the renderer — high-contrast portraits, line art, and B&W photography survive 1-bit rendering; phone snapshots and busy color images do not.
 
 `reterminal brief --feed <manifest>` is a sample non-display consumer of `reterminal.family`: reads the manifest's calendar/missions/events/activities files and prints a daily readout. Useful as-is and as a worked example of what other tools (digests, recall CLIs, OC flows) can build on the family API.
 

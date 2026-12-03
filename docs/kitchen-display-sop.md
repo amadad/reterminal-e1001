@@ -22,25 +22,26 @@ manifest.
 
 | Slot | Everyday edition page | Source | Provider |
 | --- | --- | --- | --- |
-| 0 | Now: today + tomorrow | `~/reterminal-content/family/calendar.md` | `python/reterminal/providers/calendar.py` |
-| 1 | Week: first event on up to four scheduled days within the next week, with additional-event counts | same calendar | `calendar`, `view: week` |
-| 2 | Current Quest, or tomorrow's first event and recorded location | optional `quest.md`, calendar fallback | `quest` with `calendar`, `view: prepare` fallback |
-| 3 | Weekend: Saturday/Sunday plans | same calendar | `calendar`, `view: weekend` |
+| 0 | Now, with today and tomorrow side by side | Structured family calendar export | `calendar` |
+| 1 | Outings, with a confirmed event and an optional nearby zabiha meal | Madad outing comparison | `family_plan` |
+| 2 | School, with posted and current quarter grades plus the next due item or recent score when available | Grade projection and optional dated schoolwork archive | `grades` |
+| 3 | At home, with a daily activity and chore | Family playbooks projected by Madad | `at_home` |
 
-The everyday edition is `python/examples/kitchen-calendar.json`; the installed
-local manifest remains the authority for what is actually live. Preview this
-edition before copying it to the local manifest. New Python code requires a
-publisher restart; manifest edits alone hot-reload configuration, not modules.
+The portable example is `python/examples/kitchen-calendar.json`. Build the private feed with
+the [Madad preview](../madad-mcp/README.md). Preview all four bitmaps before activating
+the generated providers in the local manifest. New renderer code requires a publisher
+restart. The [delivery guide](delivery.md) explains how to distinguish the host’s
+serving hashes from what the sleeping device last stored.
 
-Calendar views share one generated source and the existing scheduler. The
-[structured exporter](calendar-source.md) replaces the old writer in the same
-20-minute job, retaining complete days, end times, timezone, status, and locations.
-Point local calendar paths at its JSON destination on activation; the example's
-markdown source is still supported. Week advances daily, Weekend on Monday, and
-Today retains ongoing events while dropping those with known elapsed end times.
-Missing dates mean unavailable data. Calendar pages show a readable source-check
-timestamp and STALE after two hours; rendering never renews that timestamp.
-See [delivery verification](delivery.md) for receipts and the physical rollout gate.
+After a successful calendar export, the existing 20-minute job checks whether the active
+manifest uses the generated Madad comparison. On each active run it rereads the local school, playbooks and viewing sources. It refreshes public discovery when the calendar
+content changes, the day changes, all suggested starts have passed, or six hours have
+elapsed. It searches up to seven days and stops at the first date with a confirmed fit.
+The scheduled edition reserves 20 minutes for the return. An explicit search can change
+that allowance. Now reads the current calendar independently. The At home provider rotates
+within each playbook category by local date, even while discovery is offline. A scoped
+Plex profile can supply one recent title for the footer. The optional Week and Weekend
+calendar views remain available in custom manifests.
 
 The former summer edition (camps, Yellowstone, expired quest) is retired from
 everyday use. Seasonal providers remain available for deliberately maintained
@@ -80,6 +81,51 @@ After source content is written as markdown or JSON, every slot follows the same
 path: file write -> FSEvents -> render cache -> publisher HTTP API -> device
 pull on next wake.
 
+## School and wiki pages
+
+Set the private grades entry’s `student` to the household display name. Point `path`
+at one student’s school archive directory for automatic updates, or at a private
+projection maintained by the school job. A directory source watches for new
+`*-infinite-campus-grades-YYYY-MM-DD.json` files. The filename gives the check
+date. The term must contain that date, including its first and last days.
+When a prior quarter exists, the card lines up the current roster with that
+quarter's posted marks. A dash means the school supplied no mark for that cell.
+The first quarter and older single-quarter exports show current marks and a
+pending count. School checks run twice weekly. The screen and doctor flag
+data older than five calendar days or past the end of its quarter.
+
+To produce the smaller file after a successful school fetch, run from `python/`:
+
+```sh
+uv run reterminal grades-export --source "$STUDENT_ARCHIVE" --destination "$PRIVATE_GRADES_JSON"
+```
+
+The optional `schoolwork` provider reads dated Infinite Campus assignment and
+Google Classroom queue exports from the same student archive. Set its `path`
+to the archive directory and `timezone` to the school's IANA time zone.
+It shows the next due item in the next seven days, two recent scored tests or
+quizzes, and one item Classroom currently flags as missing. Each source has its
+own check date. Unavailable or expired records show a notice. The Campus
+assessment flag and explicit assessment titles qualify, with review guides and
+practice work excluded. Classroom submission flags can disagree with points
+posted in Campus, so keep the source labels visible.
+
+A separate wiki card can take any of the four slots. Set its provider to
+`{"type":"wiki","path":"~/wiki/pages/example.md","slot":3}` in a private
+manifest. To keep showing Weekend between cards, give this entry a
+`fallback` calendar provider with `view: weekend` and its normal source path.
+Only these three fields from the chosen page enter the picture:
+
+```markdown
+## Kitchen Display
+- **Title:** Garden
+- **Body:** Water the seedlings on the kitchen windowsill.
+- **Valid until:** 2026-06-01
+```
+
+Use the card’s actual inclusive end date. The example above has expired.
+Other wiki sections, raw school records, and credentials stay off the panel.
+
 ## Safe refresh rule
 
 Production refresh should be owned by one publisher. For the active local
@@ -102,12 +148,16 @@ RETERMINAL_FEED=python/examples/kitchen-display.local.json \
 The wrapper does not need the device IP in pull mode. The device knows the
 publisher host IP and polls it while awake.
 
-The loop watches markdown files via FSEvents and re-renders only slots whose
+The loop watches manifest and source files via FSEvents and re-renders only slots whose
 bitmap changed. It serves:
 
 ```text
-GET /content-hash       -> JSON {"hashes": {"slot-0": "<sha256>", ...}}
-GET /content/slot-N     -> 48000-byte raw 1-bit bitmap
+GET /                   -> zero-dependency live wall preview + delivery dashboard
+GET /health             -> source freshness, render state, and device receipts JSON
+GET /content-hash       -> JSON {"hashes": {"slot-0": "<sha256>", ...}, "next_poll_s": 900}
+GET /content/slot-N     -> 48000-byte raw 1-bit bitmap (supports ?hash=<sha256>)
+GET /preview/slot-N.png -> rendered 1-bit PNG preview of cached slot N
+POST /receipt           -> device wake/storage/refresh receipt persistence
 ```
 
 The physical panel updates on the next device wake cycle, not immediately when

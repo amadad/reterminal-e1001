@@ -116,7 +116,10 @@ class DeliveryState:
             }
             if receipt is None:
                 status = "unconfirmed"
-            elif age > 2 * receipt["wake_interval_s"] + 120:
+            elif age > max(
+                2 * receipt["wake_interval_s"],
+                int(receipt.get("next_poll_in_s") or 0) + receipt["wake_interval_s"],
+            ) + 120:
                 status = "stale"
             elif receipt["outcome"] in {"error", "partial"}:
                 status = "failed"
