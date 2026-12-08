@@ -63,9 +63,10 @@ reterminal-e1001/
 │       ├── protocols.py
 │       └── probe.py
 ├── docs/
-├── madad-mcp/                   # read-only family MCP server, Clubhouse deck, and display health tool
 └── artifacts/
 ```
+
+Madad MCP lives in `~/projects/herald/madad-mcp` on Kunst. The calendar export calls that checkout. Set `MADAD_MCP_DIR` to use another checkout.
 
 ## Commands to prefer
 

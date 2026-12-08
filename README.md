@@ -61,7 +61,7 @@ Use Python 3.11 or newer. The existing school fetch supplies quarter grades and 
 
 The family MCP compares outings and zabiha meal stops, reads school and wiki records,
 suggests kids’ activities, and connects to Plex viewing history. It includes a private
-browser overview and a four-page kitchen preview. [Madad MCP setup](madad-mcp/README.md)
+browser overview and a four-page kitchen preview. [Madad MCP setup](https://github.com/amadad/madad-mcp#readme)
 
 ```bash
 cd python

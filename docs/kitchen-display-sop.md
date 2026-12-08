@@ -28,7 +28,7 @@ manifest.
 | 3 | At home, with a daily activity and chore | Family playbooks projected by Madad | `at_home` |
 
 The portable example is `python/examples/kitchen-calendar.json`. Build the private feed with
-the [Madad preview](../madad-mcp/README.md). Preview all four bitmaps before activating
+the [Madad preview](https://github.com/amadad/madad-mcp#readme). Preview all four bitmaps before activating
 the generated providers in the local manifest. New renderer code requires a publisher
 restart. The [delivery guide](delivery.md) explains how to distinguish the host’s
 serving hashes from what the sleeping device last stored.
