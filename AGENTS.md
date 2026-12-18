@@ -51,7 +51,7 @@ python/reterminal/
 ├── app/            # publish scenes to previews/device slots
 ├── cli/            # active CLI
 ├── device/         # device SDK + capabilities
-├── family/         # PIL-free source parsers/projections; calendar_export.py acquires structured Google data
+├── family/         # PIL-free source parsers/projections; calendar_export.py acquires structured Google data, weather.py the keyless Open-Meteo forecast
 ├── payloads.py     # shared device/JSON payload types
 ├── protocols.py    # shared structural interfaces
 ├── providers/      # scene adapters; established parsers come from family/, display-safe feature projections live in features.py

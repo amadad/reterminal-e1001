@@ -130,3 +130,15 @@ def test_cli_exports_without_device_mutation_and_failure_is_nonzero(monkeypatch,
     assert result.exit_code == 1
     assert "previous source retained" in result.output
     assert "private detail" not in result.output
+
+
+def test_cli_names_the_account_folder_when_the_calendar_is_not_found(monkeypatch, tmp_path):
+    # A wrong account folder once failed for hours as a bare "ValueError" in the log.
+    mock_gws(monkeypatch, [{"kind": "calendar#calendarList", "items": [{"id": "other", "summary": "Work"}]}])
+    result = CliRunner().invoke(app, ["calendar-export", "--destination", str(tmp_path / "calendar.json"),
+                                      "--config-dir", "/account/config"])
+    assert result.exit_code == 1
+    assert "Calendar 'Family' must identify exactly one calendar" in result.output
+    assert "/account/config (found 0)" in result.output
+    assert "previous source retained" in result.output
+    assert "Work" not in result.output

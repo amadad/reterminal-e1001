@@ -3,9 +3,32 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="${RETERMINAL_REPO_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
+
+# Machine-specific settings (Google account folder, weather coordinates) live in
+# an ignored file, like the other *.local configuration. It is read on each run,
+# so a change needs no sudo and no job reload. See docs/calendar-source.md.
+LOCAL_ENV="${RETERMINAL_EXPORT_ENV:-$REPO_ROOT/artifacts/local/calendar-export.env}"
+if [[ -f "$LOCAL_ENV" ]]; then
+  set -a
+  # shellcheck source=/dev/null
+  source "$LOCAL_ENV"
+  set +a
+fi
 MADAD_MCP_DIR="${MADAD_MCP_DIR:-$HOME/projects/herald/madad-mcp}"
 export RETERMINAL_REPO_ROOT="$REPO_ROOT"
 UV_BIN="${UV_BIN:-$(command -v uv)}"
+
+# Optional keyless Open-Meteo weather strip when coordinates are configured.
+# It runs first and never stops the script: weather does not depend on the
+# calendar, and a calendar failure below must not hold the forecast back.
+if [[ $# -eq 0 && -n "${RETERMINAL_WEATHER_LAT:-}" && -n "${RETERMINAL_WEATHER_LON:-}" ]]; then
+  env -u VIRTUAL_ENV "$UV_BIN" --directory "$REPO_ROOT/python" run reterminal weather-export \
+    --destination "${RETERMINAL_WEATHER_OUTPUT:-$REPO_ROOT/artifacts/local/weather.json}" \
+    --latitude "$RETERMINAL_WEATHER_LAT" \
+    --longitude "$RETERMINAL_WEATHER_LON" \
+    --timezone "${RETERMINAL_TIMEZONE:-America/New_York}" || \
+    echo "Weather export failed; previous weather retained." >&2
+fi
 
 env -u VIRTUAL_ENV "$UV_BIN" --directory "$REPO_ROOT/python" run reterminal calendar-export \
   --destination "${RETERMINAL_CALENDAR_OUTPUT:-$REPO_ROOT/artifacts/local/family-calendar.json}" \

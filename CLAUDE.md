@@ -28,7 +28,7 @@ Based on live probing plus USB bootloader interrogation on a macOS host:
 - slots persist to LittleFS across normal power cycles; a failed slot write must preserve its previous bytes and full SHA-256
 - on boot, firmware restores persisted slots and shows the last active page
 - display uses **full refresh on every path**. Partial refresh produced layered artifacts between dissimilar pages; every refresh calls `display.hibernate()`
-- short button wakes navigate cached pages without postponing the polling deadline; timer wakes and diagnostic long holds pull fresh content
+- left/middle button wakes navigate cached pages without Wi-Fi and without postponing the polling deadline; timer wakes, diagnostic long holds, and a short right-button press pull fresh content. The right-button pull beeps once, always redraws the page, restarts the poll countdown, and reports `wake_reason: button_refresh` (compiled; flash and test it on the panel before treating it as physically verified)
 - USB interrogation identified the board as `ESP32-S3` with embedded `8MB` PSRAM and `32MB` flash behind a `CH340` serial bridge
 
 The checked-in `artifacts/probe-report.json` is sanitized evidence for the
@@ -54,7 +54,7 @@ reterminal-e1001/
 │       ├── app/
 │       ├── cli/
 │       ├── device/
-│       ├── family/              # PIL-free parsers/projections plus explicit calendar acquisition
+│       ├── family/              # PIL-free parsers/projections plus explicit calendar and weather acquisition
 │       ├── providers/
 │       ├── render/              # mono renderer, layout/bitmap primitives, shared viz vocabulary (see docs/visualizations.md)
 │       ├── scheduler/
@@ -134,7 +134,7 @@ Google Family Calendar exporter ─►  manifest-selected calendar.md or calenda
 
 Everyday edition (check the local manifest for actual activation):
 
-- **slot 0**: the calendar provider’s `now` view shows today and tomorrow.
+- **slot 0**: the calendar provider’s `now` view shows today and tomorrow. An optional `"weather": "<weather.json>"` key adds the day's high/low and next rain window to the header; `weather-export` writes that file. The strip holds slow values only — no current temperature or sky condition — because each header change is a full panel refresh.
 - **slot 1**: `family_plan` renders the private Madad outing comparison.
 - **slot 2**: `grades` shows previous and current marks plus one item from an optional schoolwork archive.
 - **slot 3**: `at_home` rotates one playbook activity and one chore each day.

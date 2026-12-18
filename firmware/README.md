@@ -124,6 +124,13 @@ Once the device is on Wi-Fi, flash wirelessly:
 pio run -e ota -t upload
 ```
 
+`scripts/ota-flash.sh [device-ip]` does the same in one command. It reads the
+OTA password from `platformio.local.ini`, takes the device address from the
+publisher's `/health` when none is given, builds, and uploads only to a host
+whose `/status` is the diagnostic API. Open the diagnostic window first (hold
+the right button for 3 seconds). It runs `espota.py` with Apple's
+`/usr/bin/python3` and without debug output, which would print the password.
+
 ## Architecture
 
 The firmware is a **deep-sleep + HTTP-pull client**. A timer wake (default
@@ -146,9 +153,13 @@ The firmware is a **deep-sleep + HTTP-pull client**. A timer wake (default
 6. `POST <publisher>/receipt`, then return to deep sleep. Receipt failures are
    logged and never keep the device awake indefinitely.
 
-Short button wakes navigate or redraw cached pages without connecting Wi-Fi.
+Left and middle button wakes navigate cached pages without connecting Wi-Fi.
 An RTC deadline preserves the next scheduled pull through navigation wakes;
-pressing a button no longer restarts the 30-minute countdown. This uses the
+navigation does not restart the 30-minute countdown. A short right-button
+press is a manual refresh: it beeps once, connects Wi-Fi, pulls fresh content,
+always redraws the current page, and restarts the countdown from the host's
+advised interval. If Wi-Fi does not connect, it redraws the cached page and
+keeps the existing deadline. The deadline uses the
 configured RTC-backed `gettimeofday()` clock, which persists through deep sleep
 ([ESP-IDF system time](https://docs.espressif.com/projects/esp-idf/en/v4.4.7/esp32s3/api-reference/system/system_time.html));
 it does not require network time. A due pull wakes one second after the button
@@ -164,7 +175,7 @@ additional dependency is required.
 
 `POST /receipt` sends versioned JSON with `schema_version: 1`, `device_id`
 (Wi-Fi MAC), `hostname`, `firmware_version`, `build_sha`, `boot_count`,
-`wake_reason` (`timer`, `diagnostic`, or `boot`), `wake_interval_s`,
+`wake_reason` (`timer`, `button_refresh`, `diagnostic`, or `boot`), `wake_interval_s`,
 `current_page`, `uptime_ms`, `battery_mv`, and `rssi`.
 
 - `hashes` contains all four `slot-N` keys: SHA-256 of the verified persisted

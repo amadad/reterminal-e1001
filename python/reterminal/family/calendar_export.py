@@ -12,6 +12,14 @@ from zoneinfo import ZoneInfo
 from reterminal.family.local_source import write_private_json
 
 
+class CalendarSelectionError(ValueError):
+    """The account folder and calendar name do not select exactly one calendar.
+
+    The message holds configuration only (name, folder, count), never calendar
+    content, so the CLI can log it and name the cause.
+    """
+
+
 def _pages(resource: str, params: dict, *, gws: str, config_dir: Path) -> list[dict]:
     env = os.environ.copy()
     env["GOOGLE_WORKSPACE_CLI_CONFIG_DIR"] = str(config_dir.expanduser())
@@ -105,7 +113,10 @@ def export_calendar(
         item.get("id") == calendar or item.get("summaryOverride", item.get("summary")) == calendar
     )]
     if len(matches) != 1 or not isinstance(matches[0].get("id"), str):
-        raise ValueError(f"Calendar {calendar!r} must identify exactly one calendar")
+        raise CalendarSelectionError(
+            f"Calendar {calendar!r} must identify exactly one calendar "
+            f"in account folder {config_dir.expanduser()} (found {len(matches)})"
+        )
     selected = matches[0]
     events = _pages("events", {
         "calendarId": selected["id"], "singleEvents": True, "showDeleted": False,

@@ -87,7 +87,9 @@ rendering with a five-minute sanity tick, and adaptive device polling via
 `next_poll_s` in `GET /content-hash` (15 minutes during active morning/afternoon
 hours, 30 minutes midday, and sleeping through overnight quiet hours by default;
 set `RETERMINAL_ADAPTIVE_POLL=0` to use a fixed interval). Button navigation
-preserves the next poll deadline in the firmware. A long right-button hold
-requests a fresh pull before opening diagnostics. On the host, `GET /` on port
+preserves the next poll deadline in the firmware. A short right-button press
+requests a fresh pull, posts a `button_refresh` receipt, and restarts the
+countdown; such receipts do not count toward the timer gate above. A long
+right-button hold requests a fresh pull before opening diagnostics. On the host, `GET /` on port
 8765 serves a zero-dependency live wall preview alongside `/health` and
 `/preview/slot-N.png`. No new scheduler or always-on device server is introduced.
