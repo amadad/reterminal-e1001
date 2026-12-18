@@ -156,6 +156,10 @@ Current entrypoints:
   `family/calendar_export.py`, writing complete-day JSON only after a successful
   validated fetch. The existing calendar launchd job owns this acquisition;
   calendar providers remain local readers.
+- `weather-export` — explicitly calls the keyless Open-Meteo forecast through
+  `family/weather.py` and writes the optional Now-header weather file. The same
+  launchd job owns it; the calendar provider only reads the local file. See
+  [calendar-source.md](calendar-source.md).
 
 Pipeline:
 

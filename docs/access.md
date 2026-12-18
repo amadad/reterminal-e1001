@@ -88,7 +88,9 @@ On some macOS networks, Python `requests` reports `No route to host` while
 Python `requests` snippets.
 
 For OTA flashing, plug the device into USB *or* trigger diagnostic mode, then
-`pio run -e ota -t upload`. macOS firewall can block espota's UDP reply
+`pio run -e ota -t upload` or the one-command `scripts/ota-flash.sh [device-ip]`
+(it finds the address from the publisher's `/health` and checks `/status`
+before it uploads). macOS firewall can block espota's UDP reply
 (reports "Host Not Found"); briefly disable it.
 
 ### The publisher's content server

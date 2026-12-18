@@ -209,9 +209,13 @@ def render_day_columns(
     source_path: Path | None,
     notice: str | None = None,
     checked_at: datetime | None = None,
+    weather_summary: str | None = None,
 ):
     img, draw = new_canvas()
-    draw_kicker(draw, title, right=f"{days[0].day:%b %-d} – {days[-1].day:%b %-d}".upper(), label_font=AGENDA_LABEL)
+    date_range = f"{days[0].day:%b %-d} – {days[-1].day:%b %-d}".upper()
+    right = f"{weather_summary.upper()}  ·  {date_range}" if weather_summary else date_range
+    right = truncate_text(draw, right, AGENDA_LABEL, WIDTH - MARGIN * 2 - 96)
+    draw_kicker(draw, title, right=right, label_font=AGENDA_LABEL)
     bottom = BODY_BOTTOM - (32 if notice else 0)
     widths = [COLUMN, COLUMN]
     if title == "Weekend" and bool(days[0].items) != bool(days[1].items):

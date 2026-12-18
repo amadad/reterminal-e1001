@@ -27,6 +27,7 @@ from reterminal.family.calendar import (
     parse_calendar,
 )
 from reterminal.family.agenda import CalendarDay, calendar_days, upcoming_events, weekend_start, remaining_today
+from reterminal.family.weather import read_weather_summary
 from reterminal.render.agenda import render_day_columns, render_next, render_week, render_weekend, render_prepare
 from reterminal.payloads import JSONValue
 from reterminal.providers.manifest import register_provider
@@ -63,6 +64,7 @@ def render_calendar(
     dropped: int = 0,
     tomorrow_available: bool = True,
     checked_at: datetime | None = None,
+    weather_summary: str | None = None,
 ) -> Image.Image:
     days = [
         CalendarDay(today, tuple(todays), True, remaining=True),
@@ -72,17 +74,19 @@ def render_calendar(
         days, title="Now", headings=("Today", "Tomorrow"), source_path=source_path,
         notice="Some calendar entries could not be read" if dropped else None,
         checked_at=checked_at,
+        weather_summary=weather_summary,
     )
 
 
 class CalendarProvider:
     name = "calendar"
 
-    def __init__(self, path: Path | str = DEFAULT_PATH, *, view: str = "now"):
+    def __init__(self, path: Path | str = DEFAULT_PATH, *, view: str = "now", weather: Path | str | None = None):
         if view not in {"now", "week", "next", "weekend", "prepare"}:
             raise ValueError("calendar view must be now, week, next, weekend, or prepare")
         self.path = Path(path).expanduser()
         self.view = view
+        self.weather = Path(weather).expanduser() if weather else None
 
     def fetch(self) -> list[SceneSpec]:
         if not self.path.exists():
@@ -124,6 +128,7 @@ class CalendarProvider:
                     dropped=parsed.dropped,
                     checked_at=parsed.checked_at,
                     tomorrow_available=tomorrow in parsed.by_date,
+                    weather_summary=read_weather_summary(self.weather, now=now),
                 )
         return [
             SceneSpec(
@@ -138,7 +143,12 @@ class CalendarProvider:
 
 def _factory(config: Mapping[str, JSONValue]) -> CalendarProvider:
     path = config.get("path", str(DEFAULT_PATH))
-    return CalendarProvider(path=path, view=config.get("view", "now"))
+    weather = config.get("weather")
+    return CalendarProvider(
+        path=path,
+        view=config.get("view", "now"),
+        weather=weather if isinstance(weather, str) and weather else None,
+    )
 
 
 register_provider("calendar", _factory)

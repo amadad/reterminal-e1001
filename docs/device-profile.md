@@ -132,7 +132,8 @@ Until hardware verification says otherwise, the refactor should assume this mode
 
 2. **Firmware pulls, caches, and displays**
    - timer wake fetches changed slots and persists them
-   - button wake navigates cached slots
+   - left/middle button wake navigates cached slots
+   - a short right-button press pulls fresh content and redraws the current slot
    - a physical long press pulls fresh content, then enables the diagnostic API and OTA window
    - navigation preserves the existing next-poll deadline
    - pulls report stored hashes and returned refresh-call evidence to the host

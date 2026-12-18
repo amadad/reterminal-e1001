@@ -19,6 +19,9 @@
         <key>HOME</key><string>/Users/YOUR_USERNAME</string>
         <key>PATH</key><string>/Users/YOUR_USERNAME/.local/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin</string>
         <key>GOOGLE_WORKSPACE_CLI_KEYRING_BACKEND</key><string>file</string>
+        <!-- The Google account folder and the optional weather coordinates go in
+             the ignored artifacts/local/calendar-export.env, not here: the
+             script reads that file on each run. See docs/calendar-source.md. -->
     </dict>
     <key>RunAtLoad</key><true/>
     <key>StartInterval</key><integer>1200</integer>

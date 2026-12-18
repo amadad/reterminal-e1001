@@ -2,6 +2,15 @@
 
 Newest first. Keep entries short, dated, and evidence-oriented.
 
+## 2026-12-03 — Calendar export read the wrong Google account for 15 hours
+
+- **Symptom:** the Now card showed `STALE · Source checked Dec 3 · 7:50AM`. The exporter log held 45 consecutive lines of `Calendar export failed (ValueError)` and nothing more. `/health` reported `delivery_status: stored`, because the device did hold the stale edition.
+- **Cause:** commit `e6325e7` changed the default `--config-dir` in `scripts/reterminal-calendar-export.sh` from `~/.config/gws-amadad` to the generic `~/.config/gws`. The installed LaunchDaemon set no `RETERMINAL_CALENDAR_CONFIG_DIR`, so it followed the default into an account with no `Family` calendar. The exporter correctly kept the last good file.
+- **Fix:** the exporter script now sources the ignored `artifacts/local/calendar-export.env` on each run, and that file names the account folder (`RETERMINAL_CALENDAR_CONFIG_DIR`). Machine settings no longer depend on a tracked default or on a `sudo` edit of the installed job. The CLI logs calendar-selection errors in full — name, account folder, match count — since they hold configuration, not calendar content. Other failures still log only the type.
+- **Lesson:** a script default is part of the installed job's contract. When a default changes, check each installed job that relies on it. `delivery_status: stored` says the device has the host's edition; it does not say the edition is fresh.
+- **Same review, other changes:** the weather strip dropped current temperature and condition (a simulation with public 15-minute data gave 30–38 header changes a day against 3 observed without weather), rounds coordinates to two decimals, switches to tomorrow at 18:00, and runs before and independent of the calendar export. `scripts/ota-flash.sh` no longer passes `-d` to `espota.py`, which printed the OTA password. A short right-button press now redraws before it posts its receipt and beeps once.
+- **Verification:** 243 Python tests pass; Ruff and `pip-audit` are clean; both PlatformIO environments compile. A scratch run of the exporter script with the wrong account wrote the weather file, logged the full selection error, and exited 1 without a calendar write. A manual export with the correct account cleared the `STALE` marker in the publisher preview. Not verified: the firmware is compiled but not flashed, so the button behavior and `ota-flash.sh` upload have no physical test.
+
 ## 2026-12-03 — E2E hardening, adaptive sleep, live wall dashboard, and Madad MCP loop
 
 - **Observed gaps:** firmware refreshed the full ePaper screen whenever *any* hidden slot updated; fixed 30-minute polling woke the panel all night; `source_status()` swallowed invalid non-grade JSON errors so `doctor` could exit 0 on corrupt calendar exports; startup render errors could crash-loop `launchd` before `/health` started; `/snapshot` and `/imageraw` coerced non-numeric `?page=` args to `0` and ignored oversized upload bytes; and Clubhouse likes/hides never reached the kitchen `At home` card.

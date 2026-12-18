@@ -22,7 +22,7 @@ manifest.
 
 | Slot | Everyday edition page | Source | Provider |
 | --- | --- | --- | --- |
-| 0 | Now, with today and tomorrow side by side | Structured family calendar export | `calendar` |
+| 0 | Now, with today and tomorrow side by side | Structured family calendar export, plus an optional weather export for the header | `calendar` |
 | 1 | Outings, with a confirmed event and an optional nearby zabiha meal | Madad outing comparison | `family_plan` |
 | 2 | School, with posted and current quarter grades plus the next due item or recent score when available | Grade projection and optional dated schoolwork archive | `grades` |
 | 3 | At home, with a daily activity and chore | Family playbooks projected by Madad | `at_home` |

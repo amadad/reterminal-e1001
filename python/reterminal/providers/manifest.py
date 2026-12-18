@@ -64,7 +64,7 @@ class ProviderEntry:
     # Config keys that name a markdown source file. Multi-source providers
     # (e.g. `comingup` reads `events` + `queue`) list each file here so the
     # FSEvents watch loop watches all of them, not just `path`.
-    _SOURCE_KEYS = ("path", "events", "queue", "activities", "schoolwork")
+    _SOURCE_KEYS = ("path", "events", "queue", "activities", "schoolwork", "weather")
 
     def with_fallbacks(self) -> Iterator[ProviderEntry]:
         yield self

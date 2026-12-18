@@ -1,11 +1,12 @@
 /*
  * reTerminal E1001 — deep-sleep + pull kitchen display.
  *
- * Wake (timer every RETERMINAL_WAKE_INTERVAL_S, or button via EXT1) →
- *   connect WiFi → GET <publisher>/content-hash → fetch only the slots
- *   whose hash changed → save to LittleFS → refresh ePaper → deep sleep.
+ * Wake (timer every RETERMINAL_WAKE_INTERVAL_S, or a short right-button
+ *   press) → connect WiFi → GET <publisher>/content-hash → fetch only the
+ *   slots whose hash changed → save to LittleFS → refresh ePaper → deep sleep.
  *
- * Long-press right button (3s) enters diagnostic mode: HTTP server +
+ * Left/middle buttons navigate cached pages without WiFi and keep the poll
+ * deadline. Long-press right button (3s) enters diagnostic mode: HTTP server +
  * mDNS + OTA up for 10 minutes, then back to deep sleep.
  *
  * Slots persist in LittleFS. Full hashes are recomputed from stored bytes
@@ -119,6 +120,7 @@ const uint32_t TRANSIENT_WIFI_RETRY_S = 300; // 5m single retry on first Wi-Fi b
 
 // ---- Diagnostic mode (long-press right) ----
 bool diagnosticMode = false;
+bool manualRefreshRequested = false;
 unsigned long diagnosticEntryMs = 0;
 uint8_t diagnosticSample = 0;
 uint8_t diagnosticStable = 0;
@@ -605,7 +607,9 @@ void postReceipt() {
   if (!acknowledged) eventLogAppend(EVENT_RECEIPT_FAIL);
 }
 
-void pullAndReport() {
+// forceRefresh redraws before the receipt is posted, so refresh_returned is
+// true for every wake that refreshed the panel.
+void pullAndReport(bool forceRefresh = false) {
   uint8_t prevFailures = consecutiveFailures;
   wakePoll();
   if (pullOutcome == "updated" || pullOutcome == "unchanged") {
@@ -615,7 +619,8 @@ void pullAndReport() {
   }
   bool faultTransition = (prevFailures < 3 && consecutiveFailures >= 3) ||
                          (prevFailures >= 3 && consecutiveFailures == 0);
-  if (faultTransition || (pageLoaded[currentPage] && strcmp(rtcDisplayedHash, storedHashes[currentPage]) != 0)) {
+  if (forceRefresh || faultTransition ||
+      (pageLoaded[currentPage] && strcmp(rtcDisplayedHash, storedHashes[currentPage]) != 0)) {
     showPage(currentPage);
   }
   eventLogAppend(pullOutcome == "updated" ? EVENT_PULL_UPDATED
@@ -706,7 +711,10 @@ void handleButtonWake() {
       diagnosticMode = true;
       return;
     }
-    navigate(0);
+    // A short right press pulls fresh content. Acknowledge it at once: the
+    // Wi-Fi connect and pull take several seconds before the panel flashes.
+    manualRefreshRequested = true;
+    beep(60);
   } else if (mask & (1ULL << BTN_LEFT)) {
     navigate(-1);
   } else if (mask & (1ULL << BTN_MIDDLE)) {
@@ -975,6 +983,16 @@ void setup() {
       pullAndReport();
       enterDiagnosticMode();
       return;  // setup returns; loop() services HTTP + OTA until timeout.
+    }
+    if (manualRefreshRequested) {
+      if (connectWifi(15000)) {
+        scheduleNextPoll();
+        wakeReason = "button_refresh";
+        pullAndReport(true);
+      } else {
+        eventLogAppend(EVENT_WIFI_FAIL);
+        showPage(currentPage);
+      }
     }
     enterDeepSleep();
     return;
